@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL } from '@/lib/auth';
+import { API_URL, getStoredSession } from '@/lib/auth';
 
 interface PlayerProfile {
   id: string;
@@ -21,8 +21,10 @@ export default function LeaderboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [page, setPage] = useState(0);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
 
   useEffect(() => {
+    setIsLoggedIn(!!getStoredSession());
     fetch(`${API_URL}/leaderboard`, { cache: 'no-store' })
       .then(res => {
         if (!res.ok) throw new Error('Failed to load leaderboard');
@@ -57,7 +59,7 @@ export default function LeaderboardPage() {
         </p>
 
         <button
-          onClick={() => router.push('/')}
+          onClick={() => isLoggedIn ? router.push('/') : router.push('/?login=1')}
           className="absolute top-0 left-4 px-4 py-2 text-xs font-bold rounded-lg border transition-colors hover:bg-white/5"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
         >

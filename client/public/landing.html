@@ -1,0 +1,117 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ClashVerse Swarm Copy</title>
+<meta name="claude:search" content="Cinematic concept page for ClashVerse, a 1v1 coding battle site. Thousands of glowing particles form an eagle, a VS sign, a trophy and code brackets as you scroll. Black, red and gold.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@800&display=swap">
+<style>
+.wm{font-family:Inter,system-ui,sans-serif;font-size:clamp(52px,8.4vw,150px);letter-spacing:-.04em;line-height:.95;margin:0}.wm span{color:#ff0505;text-shadow:0 0 40px #ff050588}
+.tag{font:800 clamp(10px,1.1vw,18px) Inter,system-ui,sans-serif;letter-spacing:.45em;color:#a8807f;margin:14px 0 28px}
+section:first-of-type{align-items:flex-start}
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}html{background:#050303}body{margin:0;color:#fff;font:16px/1.6 Unbounded,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
+section{min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:24px 7vw}
+h1,h2{font-size:clamp(34px,6vw,86px);line-height:1.08;margin:0 0 18px;font-weight:800}
+h1 em,h2 em{display:block;font-style:normal;background:linear-gradient(90deg,#ff1f38,#ffc400,#ff1f38);background-size:200%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:flow 3s linear infinite}@keyframes flow{to{background-position:200%}}
+p{color:#c9c2bd;max-width:34ch;margin:0}
+a{margin-top:28px;color:#000;background:#ffc400;padding:16px 28px;border-radius:40px;text-decoration:none;font-weight:800;box-shadow:0 0 40px #ffc40088}
+@media(max-width:760px){section{justify-content:flex-end;padding-bottom:12vh}}
+#info{padding:40px 7vw;text-shadow:0 0 6px #000,0 0 14px #000}.b{max-width:1000px;margin:0 auto;padding:56px 0}h3{font-size:clamp(24px,3.5vw,40px);color:#ffc400;margin:0 0 20px}h4{margin:0 0 8px;font-size:17px}small{color:#ff5a6b;font-size:11px}
+.gr{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}article{border:1px solid #3a2a10;border-radius:16px;padding:22px;background:#0d080855;transition:.3s}article:hover{translate:0 -6px;border-color:#ffc400;box-shadow:0 10px 40px #ff1f3833}article p,li{font-size:14px;color:#c9c2bd}li{padding:8px 0}
+@media(min-width:760px){.b{margin:0;max-width:48%}.gr{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}}
+footer{padding:48px 7vw;background:#050303e6;border-top:1px solid #3a2a10}footer details{max-width:720px;border-bottom:1px solid #2a2020;padding:14px 0}footer summary{cursor:pointer}footer p{font-size:13px;max-width:70ch;margin-top:10px}.base{display:flex;justify-content:space-between;align-items:center;margin-top:28px;font-size:13px}.base a.li{margin:0;padding:0;background:none;box-shadow:none;color:#ffc400}
+footer{background:transparent;text-shadow:0 0 6px #000,0 0 14px #000;border-top:0;font-family:Inter,system-ui,sans-serif}.cols{display:grid;grid-template-columns:2fr 1fr 1fr;gap:40px;max-width:1250px;margin:auto}@media(max-width:700px){.cols{grid-template-columns:1fr}}
+.brand{font-size:32px;font-weight:800;letter-spacing:-.04em}.brand span{color:#ff0505}.cols b{font-size:13px}.cols p{color:#ddd;font-size:15px;max-width:38ch}footer h4{font-size:21px;margin:0 0 18px}
+.fl{display:block;background:none;border:0;padding:7px 0;color:#fff;font:15px Inter,system-ui,sans-serif;cursor:pointer}.fl:hover{color:#ffc400}
+.base{max-width:1250px;margin:36px auto 0;padding-top:22px;border-top:1px solid #333}.base a.li{display:grid;place-content:center;width:30px;height:30px;border:2px solid #fff;border-radius:7px;color:#fff;font-weight:800}
+dialog{background:#141212;color:#fff;border:1px solid #444;border-radius:14px;max-width:min(520px,90vw);padding:26px}dialog::backdrop{background:#000b}dialog button{margin-top:18px;background:#ffc400;border:0;border-radius:8px;padding:10px 20px;font-weight:800;cursor:pointer}
+#boot{position:fixed;inset:0;z-index:30;display:grid;place-content:center;background:#050303;color:#ffc400;pointer-events:none;animation:off .6s 1.3s forwards}@keyframes off{to{opacity:0;visibility:hidden}}
+#prog{position:fixed;left:0;top:env(safe-area-inset-top,0px);height:3px;width:0;z-index:20;background:linear-gradient(90deg,#ff1f38,#ffc400)}
+#cur{position:fixed;left:0;top:0;width:320px;height:320px;margin:-160px;border-radius:50%;background:radial-gradient(#ffc40022,transparent 65%);pointer-events:none;translate:-999px}
+.slash{position:fixed;z-index:25;width:180px;height:3px;margin:-1px -90px;background:linear-gradient(90deg,transparent,#fff,#ff1f38,transparent);pointer-events:none;animation:cut .35s both}@keyframes cut{from{scale:0 1}to{scale:1.2 1;opacity:0}}
+.tick{overflow:hidden;white-space:nowrap;background:#ffc400;color:#000;font-weight:800;padding:12px 0;rotate:-1.5deg;text-shadow:none}.tick div{display:inline-block;animation:run 18s linear infinite}@keyframes run{to{translate:-50%}}
+.b,.x{opacity:0;translate:0 60px;scale:.95;transition:opacity .8s,translate .8s cubic-bezier(.2,.8,.2,1),scale .8s}.b.in,.x.in{opacity:1;translate:0;scale:1}.x{max-width:1000px;padding:56px 0}
+.duo article{min-width:0;background:#0d0808cc}.duo pre{font:12px/1.7 monospace;height:170px;overflow:auto;margin:0 0 10px}.duo i{display:block;height:5px;width:0;background:#ffc400;transition:width .2s}
+.climb path{stroke-dasharray:1;stroke-dashoffset:1}.climb.in path{stroke-dashoffset:0;transition:stroke-dashoffset 2.5s ease .3s}
+@media(prefers-reduced-motion:reduce){#boot,.slash{display:none}.tick div{animation:none}.b,.x{opacity:1;translate:0;scale:1}.climb path{stroke-dashoffset:0}}
+</style></head><body>
+<div id="boot" aria-hidden="true">&gt; ENTERING THE ARENA…</div><div id="prog"></div><div id="cur" aria-hidden="true"></div>
+<canvas id="c" aria-hidden="true"></canvas>
+<section><h1 class="wm">clash<span>verse</span></h1><div class="tag">1V1 REAL-TIME CODING PVP</div><p>Scroll to enter the arena. Move through the sparks. Tap to blow them apart.</p></section>
+<section><h2>One on<em>one.</em></h2><p>Two coders. The same problem. The same clock.</p></section>
+<section><h2>Take the<em>crown.</em></h2><p>Win matches and climb the ranks.</p></section>
+<div class="tick" aria-hidden="true"><div>⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • ⚔ CODE • COMPETE • CONQUER • 1v1 BATTLES • </div></div>
+<div id="info">
+<div class="b"><h3>What is ClashVerse?</h3><p>A real-time 1v1 coding arena. You and another programmer get a problem and race to solve it.</p></div>
+<div class="b"><h3>Features</h3><div class="gr">
+<article><h4>1v1 battles</h4><p>Press Find match and face a live opponent.</p></article>
+<article><h4>ELO rating</h4><p>A rating that moves with your results, plus your wins and losses.</p></article>
+<article><h4>Leaderboard</h4><p>See where you stand against other players.</p></article>
+<article><h4>Community hub</h4><p>A place for ClashVerse players to connect.</p></article>
+<article><h4>Career</h4><p>Follow your own progress.</p></article>
+<article><h4>AI assistance <small>Coming soon</small></h4><p>Help for when you’re stuck.</p></article></div></div>
+<div class="b"><h3>Why play?</h3><div class="gr">
+<article><h4>Think faster</h4><p>A running clock trains you to solve under pressure.</p></article>
+<article><h4>Stay motivated</h4><p>A real rival makes practice harder to quit.</p></article>
+<article><h4>See your growth</h4><p>Your rating shows how you’re doing over time.</p></article></div></div>
+<div class="b"><h3>How it works</h3><ol><li>Create your account and log in.</li><li>Press Find match.</li><li>Solve the problem before your rival.</li><li>Watch your rating change.</li></ol></div>
+<div class="x"><h3>Same problem. Two minds. <small>Demo</small></h3><div class="gr duo"><article><h4>You <span></span></h4><pre></pre><i></i></article><article><h4>Rival <span></span></h4><pre></pre><i></i></article></div></div>
+<div class="x climb"><h3>Every match moves you. <small>Sample data</small></h3><svg viewBox="0 0 600 220" width="100%" role="img" aria-label="Sample rating line rising over time"><path pathLength="1" fill="none" stroke="#ffc400" stroke-width="5" d="M20 190L100 160L180 130L260 160L340 115L420 135L500 85L580 40"/></svg></div>
+</div>
+<section id="end"><h2>Code.<br>Compete.<em>Conquer.</em></h2><a href="/?login=1">Enter the arena</a></section>
+<footer><div class="cols"><div><div class="brand">clash<span>verse</span></div><b>Code. Compete. Conquer.</b><p>Real-time 1v1 coding battles where programmers race to solve the same problem.</p></div>
+<div><h4>Company</h4><button class="fl" onclick="document.getElementById('d-about').showModal()">About ClashVerse</button><button class="fl" onclick="document.getElementById('d-contact').showModal()">Contact Us</button></div>
+<div><h4>Legal</h4><button class="fl" onclick="document.getElementById('d-terms').showModal()">Terms and Conditions</button><button class="fl" onclick="document.getElementById('d-privacy').showModal()">Privacy Policy</button></div></div>
+<div class="base"><span>© 2026 ClashVerse. All rights reserved.</span><a class="li" href="https://www.linkedin.com/company/clashverse/" target="_blank" rel="noopener" aria-label="ClashVerse on LinkedIn">in</a></div><dialog id="d-about"><h4>About ClashVerse</h4><p>ClashVerse is a real-time 1v1 coding arena, built in India for programmers who want practice to feel like a match.</p><p><strong>Why we’re building it</strong><br>Practising alone is easy to put off. You get stuck, close the tab and promise to return tomorrow. A real opponent and a running clock give you a reason to stay and finish.</p><p><strong>How it works</strong><br>Press Find match, meet another programmer and race to solve the same problem. Your rating, wins and losses show how you’re doing, and the leaderboard shows where you stand.</p><p><strong>Who it’s for</strong><br>Students preparing for placements, self-taught coders, and anyone who enjoys a friendly rivalry.</p><p><strong>What’s next</strong><br>We’re working on AI assistance to help when you’re stuck. We’re still early, and player feedback will shape what comes after.</p><p><strong>Our vision</strong><br>To build a community where programmers learn by competing, and improve one battle at a time.</p><p><strong>Code. Compete. Conquer.</strong></p><form method="dialog"><button>Close</button></form></dialog><dialog id="d-contact"><h4>Contact Us</h4><p>Bugs and feedback: clashverse.india@gmail.com</p><form method="dialog"><button>Close</button></form></dialog><dialog id="d-privacy"><h4>Privacy Policy (draft)</h4><p><small>Last updated: December 2026</small></p><p><strong>What we collect</strong><br>Your username, login details, match results and rating.</p><p><strong>Why</strong><br>To sign you in, run matches and show the leaderboard.</p><p><strong>Who sees it</strong><br>Other players may see your username and rating. Supabase, Vercel and Render process data to run the service. We do not sell your data.</p><p><strong>Your choices</strong><br>Ask to see, correct or delete your data by emailing clashverse.india@gmail.com.</p><p><strong>Changes</strong><br>If this policy changes, we will update the date above.</p><form method="dialog"><button>Close</button></form></dialog><dialog id="d-terms"><h4>Terms and Conditions (draft)</h4><p><small>Last updated: December 2026. By using ClashVerse, you agree to these terms.</small></p><p><strong>Your account</strong><br>Use one account and keep your password private.</p><p><strong>Fair play</strong><br>No cheating, copied solutions, outside help during a match or rating manipulation.</p><p><strong>Behaviour</strong><br>No abuse, harassment, or attempts to attack or disrupt the service.</p><p><strong>Enforcement</strong><br>Breaking these rules may lead to reset ratings, suspension or a ban.</p><p><strong>Early development</strong><br>Features may change and the service may sometimes be unavailable.</p><p><strong>Questions</strong><br>Email clashverse.india@gmail.com.</p><form method="dialog"><button>Close</button></form></dialog></footer>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d'),R=Math.random,calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const RED='#ff1f38',GOLD='#ffc400';
+function sample(draw){const o=document.createElement('canvas');o.width=o.height=600;const x=o.getContext('2d',{willReadFrequently:true});draw(x);const d=x.getImageData(0,0,600,600).data,P=[];
+for(let j=0;j<600;j+=4)for(let i=0;i<600;i+=4){const k=(j*600+i)*4;if(d[k+3]>128)P.push([i/600-.5,j/600-.5,d[k+1]>100?GOLD:RED])}return P.sort(()=>R()-.5)}
+const word=(x,t,size)=>{x.font='800 '+size+'px Unbounded, sans-serif';x.textAlign='center';x.textBaseline='middle';const gr=x.createLinearGradient(100,0,500,0);gr.addColorStop(.5,RED);gr.addColorStop(.5,GOLD);x.fillStyle=gr;x.fillText(t,300,300)};
+const poly=(x,d,col)=>{x.fillStyle=col;x.fill(new Path2D(d))};
+const shapes=[
+x=>{x.scale(1.45,1.45);x.translate(-123,-88);poly(x,'M172 150L372 217L420 312L268 243Z',RED);poly(x,'M142 218L270 250L383 298L268 280Z',GOLD);poly(x,'M150 442L268 308H412Z',RED);poly(x,'M400 243L490 298L515 345L508 358L478 335L343 360L420 312Z',GOLD)},
+x=>word(x,'VS',250),
+x=>{poly(x,'M210 60L250 110L300 40L350 110L390 60L375 150H225Z',GOLD);poly(x,'M180 180H420C420 320 370 380 320 390V450H390V500H210V450H280V390C230 380 180 320 180 180Z',GOLD);x.strokeStyle=RED;x.lineWidth=26;x.stroke(new Path2D('M180 210H110C110 290 150 320 215 320M420 210H490C490 290 450 320 385 320'))},
+x=>word(x,'</>',170),
+x=>word(x,'1v1',220),
+x=>{[[110,380,RED],[250,300,GOLD],[390,210,RED]].forEach(([a,y,col])=>{x.fillStyle=col;x.fillRect(a,y,100,500-y)});poly(x,'M100 270L400 100L375 70L500 60L470 180L445 140L135 320Z',GOLD)},
+x=>{x.lineWidth=34;x.lineCap='round';x.strokeStyle=RED;x.stroke(new Path2D('M110 110L450 450M360 450L450 360'));x.strokeStyle=GOLD;x.stroke(new Path2D('M490 110L150 450M150 360L240 450'))}];
+let T,P,w,h,mx=-999,my=-999,t=0,prev=0,turn=0;
+function size(){const d=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;c.width=w*d;c.height=h*d;g.setTransform(d,0,0,d,0,0)}
+function start(){size();T=shapes.map(sample);P=Array.from({length:w<760?1300:2600},()=>({x:R()*w,y:R()*h,u:0,v:0,z:.6+R()*1.8}));frame()}
+function frame(){t+=.02;g.globalCompositeOperation='source-over';g.fillStyle=calm?'#050303':'rgba(5,3,3,.3)';g.fillRect(0,0,w,h);g.globalCompositeOperation='lighter';
+const end=document.getElementById('end'),n=[...document.querySelectorAll('.b')].filter(b=>b.getBoundingClientRect().top<innerHeight*.5).length,k=end.getBoundingClientRect().top<innerHeight*.5?3:n?[0,4,5,6][n-1]:Math.max(0,Math.min(2,Math.round(scrollY/innerHeight))),S=T[k],wide=w>=760,cx=wide?w*.68:w/2,cy=wide?h/2:h*.32,s=wide?Math.min(w*.62,h*.9):Math.min(w*1.05,h*.6);
+if(k!==prev){prev=k;const m=turn++%3;if(!calm)P.forEach(p=>{const dx=p.x-cx,dy=p.y-cy,d=Math.hypot(dx,dy)||1;if(m===0){p.u+=-dy/d*16;p.v+=dx/d*16}else if(m===1){const f=8+R()*18;p.u+=dx/d*f;p.v+=dy/d*f}else{p.v+=Math.sin(p.x*.03)*24}})}
+P.forEach((p,i)=>{const q=S[i%S.length],tx=cx+q[0]*s,ty=cy+q[1]*s;
+if(calm){p.x=tx;p.y=ty}else{p.u+=(tx-p.x)*.012+Math.sin(t+i)*.12;p.v+=(ty-p.y)*.012+Math.cos(t+i*1.3)*.12;const dx=p.x-mx,dy=p.y-my,d=Math.hypot(dx,dy)||1;if(d<90){p.u+=dx/d*(90-d)*.07;p.v+=dy/d*(90-d)*.07}p.u*=.86;p.v*=.86;p.x+=p.u;p.y+=p.v}
+g.fillStyle=q[2];g.fillRect(p.x,p.y,p.z,p.z)});
+requestAnimationFrame(frame)}
+addEventListener('resize',size);addEventListener('pointermove',e=>{mx=e.clientX;my=e.clientY});addEventListener('pointerleave',()=>mx=my=-999);
+addEventListener('pointerdown',e=>!e.target.closest('footer')&&P&&P.forEach(p=>{const dx=p.x-e.clientX,dy=p.y-e.clientY,d=Math.hypot(dx,dy)||1,f=600/(d+20)+R()*6;p.u+=dx/d*f;p.v+=dy/d*f}));
+Promise.race([document.fonts.load('800 100px Unbounded'),new Promise(r=>setTimeout(r,1500))]).then(start,start);
+</script><script>
+(()=>{const $=i=>document.getElementById(i),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const io=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle('in',e.isIntersecting)),{threshold:.15});document.querySelectorAll('.b,.x').forEach(e=>io.observe(e));
+addEventListener('scroll',()=>{const h=document.documentElement;$('prog').style.width=h.scrollTop/(h.scrollHeight-h.clientHeight)*100+'%'},{passive:true});
+if(!still){addEventListener('pointermove',e=>$('cur').style.translate=e.clientX+'px '+e.clientY+'px');addEventListener('pointerdown',e=>{const d=document.createElement('i');d.className='slash';d.style.cssText='left:'+e.clientX+'px;top:'+e.clientY+'px;rotate:'+Math.random()*180+'deg';document.body.appendChild(d);setTimeout(()=>d.remove(),350)})}
+const code='function twoSum(nums, target) {\n  const seen = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    const j = seen.get(target - nums[i]);\n    if (j !== undefined) return [j, i];\n    seen.set(nums[i], i);\n  }\n}',E=[...document.querySelectorAll('.duo article')];let n=[0,0],hold=0;
+setInterval(()=>{if(hold){if(!--hold)n=[0,0];return}E.forEach((e,i)=>{n[i]=Math.min(code.length,n[i]+1+Math.floor(Math.random()*4));e.querySelector('pre').textContent=code.slice(0,n[i]);e.querySelector('i').style.width=n[i]/code.length*100+'%';e.querySelector('span').textContent=''});const w=n.findIndex(v=>v>=code.length);if(w>-1){E[w].querySelector('span').textContent='🏆 Winner';hold=40}},80)})();
+</script><div id="tint" aria-hidden="true"></div><div id="wipe" aria-hidden="true"></div>
+<style>
+#tint{position:fixed;inset:0;z-index:-2;pointer-events:none}canvas{mix-blend-mode:screen}
+#wipe{position:fixed;top:0;bottom:0;left:-60vw;width:40vw;z-index:15;pointer-events:none;opacity:0;background:linear-gradient(90deg,transparent,#ff1f3855,#ffc40066,transparent);transform:skewX(-18deg)}#wipe.go{animation:wipe .9s ease-in-out}@keyframes wipe{0%{left:-60vw;opacity:1}100%{left:130vw;opacity:1}}
+.ch{display:inline-block;opacity:0;translate:0 .6em;rotate:12deg;transition:.45s cubic-bezier(.2,1.5,.4,1)}.lit .ch{opacity:1;translate:0;rotate:0deg}em.ch{display:block}
+.gr article,footer .cols>div{transition:translate .6s,opacity .6s,transform .7s,border-color .3s}.b:not(.in) article,.x:not(.in) article{opacity:0;transform:perspective(700px) rotateX(-50deg) translateY(40px)}.gr article:nth-child(2){transition-delay:.1s}.gr article:nth-child(3){transition-delay:.2s}.gr article:nth-child(n+4){transition-delay:.3s}
+footer:not(.lit) .cols>div{opacity:0;translate:0 40px}.cols>div:nth-child(2){transition-delay:.15s}.cols>div:nth-child(3){transition-delay:.3s}
+@media(prefers-reduced-motion:reduce){#wipe{display:none}.ch,.b:not(.in) article,.x:not(.in) article,footer:not(.lit) .cols>div{opacity:1;translate:0;rotate:0deg;transform:none}}
+</style>
+<script>
+(()=>{const still=matchMedia('(prefers-reduced-motion:reduce)').matches,wipe=document.getElementById('wipe'),tint=document.getElementById('tint');
+if(!still)document.querySelectorAll('h3,section:not(:first-of-type) h2').forEach(h=>{h.setAttribute('aria-label',h.textContent);let n=0;const walk=el=>[...el.childNodes].forEach(c=>{if(c.nodeType===3){const f=document.createDocumentFragment();c.textContent.split(/(\s+)/).forEach(w=>{if(!w.trim()){f.append(w);return}const box=document.createElement('span');box.style.whiteSpace='nowrap';[...w].forEach(l=>{const s=document.createElement('span');s.className='ch';s.textContent=l;s.style.transitionDelay=n++*25+'ms';box.append(s)});f.append(box)});c.replaceWith(f)}else if(c.tagName!=='EM')walk(c)});walk(h);h.querySelectorAll('em').forEach(e=>{e.classList.add('ch')})});
+const io=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle('lit',e.isIntersecting)),{threshold:.2});document.querySelectorAll('h2,h3,footer').forEach(e=>io.observe(e));
+const wo=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting&&!still){wipe.classList.remove('go');wipe.offsetWidth;wipe.classList.add('go')}}),{threshold:.5});document.querySelectorAll('section').forEach(e=>wo.observe(e));
+const paint=()=>{const p=scrollY/(document.documentElement.scrollHeight-innerHeight)||0;tint.style.background='radial-gradient(circle at '+(20+p*60)+'% '+(30+p*40)+'%,rgba(255,'+Math.round(31+p*165)+','+Math.round(56*(1-p))+',.16),transparent 60%)'};addEventListener('scroll',paint,{passive:true});paint()})();
+</script></body></html>

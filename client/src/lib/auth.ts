@@ -32,3 +32,18 @@ export function getAuthHeaders(): HeadersInit {
   const token = typeof window !== 'undefined' ? localStorage.getItem('cw_token') : null;
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
+
+/** Navigate to the player dashboard (lobby) if logged in, otherwise to login screen */
+export function navigateToLobby(router: { push: (url: string) => void }) {
+  const session = getStoredSession();
+  if (session) {
+    router.push('/');
+  } else {
+    router.push('/?login=1');
+  }
+}
+
+/** Navigate to login screen */
+export function navigateToLogin(router: { push: (url: string) => void }) {
+  router.push('/?login=1');
+}

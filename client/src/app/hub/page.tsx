@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL, getStoredSession, getAuthHeaders, clearSession } from '@/lib/auth';
+import { API_URL, getStoredSession, getAuthHeaders, clearSession, navigateToLobby } from '@/lib/auth';
 
 export default function HubScanner() {
   const router = useRouter();
@@ -25,7 +25,7 @@ export default function HubScanner() {
   useEffect(() => {
     const session = getStoredSession();
     if (session) setUserId(session.userId);
-    else setError('AUTH_ERR: No active session. Return to lobby.');
+    else navigateToLobby(router);
   }, []);
 
   // --- CREATE FLOW ---
@@ -319,13 +319,13 @@ export default function HubScanner() {
   return (
     <div className="h-full flex flex-col items-center justify-center relative overflow-hidden text-white" style={{ background: '#050505' }}>
       <div className="absolute inset-0 grid-bg opacity-10 pointer-events-none" />
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-64 blur-[120px] rounded-full pointer-events-none transition-all duration-1000" 
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-64 blur-[120px] rounded-full pointer-events-none transition-all duration-1000"
            style={{ background: mode === 'create' ? 'rgba(0,204,106,0.05)' : mode === 'join' ? 'rgba(0,106,204,0.05)' : 'rgba(255,255,255,0.02)' }} />
 
       {mode === 'root' && (
         <div className="absolute top-6 left-6 z-50">
           <button
-            onClick={() => router.push('/')}
+            onClick={() => navigateToLobby(router)}
             className="px-5 py-2.5 font-mono text-xs border transition-all hover:text-white uppercase tracking-widest bg-black/40"
             style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
           >
@@ -335,9 +335,18 @@ export default function HubScanner() {
       )}
 
       <div className="relative z-10 flex flex-col items-center w-full h-full justify-center">
-        {mode === 'root' && renderRoot()}
-        {mode === 'create' && renderCreate()}
-        {mode === 'join' && renderJoin()}
+        {userId ? (
+          <>
+            {mode === 'root' && renderRoot()}
+            {mode === 'create' && renderCreate()}
+            {mode === 'join' && renderJoin()}
+          </>
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center gap-6">
+            <div className="w-14 h-14 border-2 border-red-400/20 border-t-red-400 rounded-full animate-spin" />
+            <p className="text-sm uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>Redirecting to login...</p>
+          </div>
+        )}
       </div>
     </div>
   );

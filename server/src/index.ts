@@ -5,6 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import cors from "cors";
 import dotenv from "dotenv";
 import crypto from "crypto";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
 import {
   hashPassword,
   verifyPassword,
@@ -76,6 +78,29 @@ function getOptionalAuth(req: Request): { userId: string; username: string } | n
   return payload ? { userId: payload.sub, username: payload.username } : null;
 }
 
+// ── Audit logging (append-only) ───────────────────────────────────────────
+async function logAction(
+  action: string,
+  userId: string | null,
+  req: Request,
+  metadata?: Record<string, unknown>
+) {
+  try {
+    await supabase!.from("audit_logs").insert({
+      user_id: userId,
+      action,
+      ip_address: req.headers["x-forwarded-for"] as string
+        || req.socket.remoteAddress
+        || undefined,
+      user_agent: req.headers["user-agent"],
+      metadata: metadata ?? {},
+    });
+  } catch (err) {
+    // Never let logging block a user response
+    console.error("[audit-log-error]", err);
+  }
+}
+
 const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
   .split(",")
   .map((o) => o.trim())
@@ -124,6 +149,7 @@ interface Room {
 const rooms = new Map<string, Room>();
 const socketToRoom = new Map<string, string>();
 const socketToUser = new Map<string, string>();
+const userToRoom = new Map<string, string>();
 
 const RATE_LIMIT_MAX = 5;
 const RATE_LIMIT_WINDOW = 1000;
@@ -146,18 +172,98 @@ const PROBLEMS = QUESTIONS.map((q) => ({
 // ── Server ─────────────────────────────────────────────────────────────────
 
 const app = express();
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (isOriginAllowed(origin)) callback(null, true);
-      else callback(new Error(`CORS blocked for origin: ${origin}`));
+
+// ── Helmet security headers ──
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
+      connectSrc: ["'self'", "https://generativelanguage.googleapis.com"],
+      imgSrc: ["'self'", "data:", "https:"],
     },
-    credentials: true,
-  })
-);
+  },
+  crossOriginEmbedderPolicy: false, // allow cross-origin images/iframe usage
+  hsts: { maxAge: 31536000, includeSubDomains: true, preload: true },
+  frameguard: { action: "deny" },
+}));
+
+// ── Global rate limit: 100 req/min per IP ──
+const globalLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 100,
+  message: { error: "Too many requests. Slow down." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use(globalLimiter);
+app.use(cors({
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) callback(null, true);
+    else callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "256kb" }));
 
+// ── Auth rate limit: 10 req/min per IP ──
+const authLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  message: { error: "Too many auth attempts. Try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// ── Matchmaking rate limit: 30 req/min per IP ──
+const matchmakingLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: { error: "Too many matchmaking requests. Try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 const httpServer = createServer(app);
+
+// ── Socket rate limiting ──
+const SOCKET_RATE_MAX = 20;
+const SOCKET_RATE_WINDOW = 60 * 1000;
+const socketRateMap = new Map<string, { count: number; windowStart: number }>();
+
+function isSocketRateLimited(socketId: string): boolean {
+  const now = Date.now();
+  const entry = socketRateMap.get(socketId);
+  if (!entry || now - entry.windowStart > SOCKET_RATE_WINDOW) {
+    socketRateMap.set(socketId, { count: 1, windowStart: now });
+    return false;
+  }
+  entry.count++;
+  if (entry.count > SOCKET_RATE_MAX) return true;
+  return false;
+}
+
+// Clean up old socket rate entries periodically
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, entry] of socketRateMap) {
+    if (now - entry.windowStart > SOCKET_RATE_WINDOW * 2) socketRateMap.delete(id);
+  }
+}, SOCKET_RATE_WINDOW * 2);
+
+// ── Socket connection limits ──
+const MAX_CONNECTIONS_PER_IP = 10;
+const ipConnectionMap = new Map<string, number>();
+
+function trackConnection(ip: string, increment: boolean): number {
+  const count = (ipConnectionMap.get(ip) || 0) + (increment ? 1 : -1);
+  if (count <= 0) { ipConnectionMap.delete(ip); return 0; }
+  ipConnectionMap.set(ip, count);
+  return count;
+}
+
 const io = new Server(httpServer, {
   cors: {
     origin: (origin, callback) => {
@@ -171,11 +277,20 @@ const io = new Server(httpServer, {
 
 // Authenticate every Socket.IO connection via signed session token
 io.use((socket, next) => {
+  // Connection limit per IP
+  const ip = socket.handshake.address;
+  const count = trackConnection(ip, true);
+  if (count > MAX_CONNECTIONS_PER_IP) {
+    trackConnection(ip, false);
+    return next(new Error("TOO_MANY_CONNECTIONS"));
+  }
+
   const token = typeof socket.handshake.auth?.token === "string"
     ? socket.handshake.auth.token
     : undefined;
   const payload = verifySessionToken(token);
   if (!payload) {
+    trackConnection(ip, false);
     return next(new Error("UNAUTHORIZED"));
   }
   socket.data.userId = payload.sub;
@@ -205,6 +320,7 @@ function cleanupRoom(roomId: string) {
   for (const [, player] of room.players) {
     socketToRoom.delete(player.socketId);
     socketToUser.delete(player.socketId);
+    userToRoom.delete(player.userId);
   }
   rooms.delete(roomId);
   console.log(`[cleanup] Room ${roomId} destroyed.`);
@@ -361,6 +477,26 @@ Decide who wins. Return ONLY parseable JSON matching exactly this schema, withou
 
 async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2" | "draw") {
   if (room.status === "completed") return;
+
+  // Idempotency: check if match is already completed in the database
+  if (!isMockMode) {
+    try {
+      const { data: existingMatch } = await supabase!
+        .from("matches")
+        .select("status, winner")
+        .eq("id", room.matchId)
+        .single();
+      if (existingMatch && existingMatch.status === "completed") {
+        room.status = "completed";
+        if (room.matchTimer) { clearTimeout(room.matchTimer); room.matchTimer = undefined; }
+        if (room.eloExpandTimer) { clearInterval(room.eloExpandTimer); room.eloExpandTimer = undefined; }
+        return;
+      }
+    } catch (err) {
+      console.error("[idempotency-check-error]", err);
+    }
+  }
+
   room.status = "completed";
   if (room.matchTimer) { clearTimeout(room.matchTimer); room.matchTimer = undefined; }
   if (room.eloExpandTimer) { clearInterval(room.eloExpandTimer); room.eloExpandTimer = undefined; }
@@ -422,13 +558,32 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
     eloDeltas[winnerId] = winnerDelta;
     eloDeltas[loserId]  = loserDelta;
     console.log(`[elo] result → ${p1.username}: ${eloDeltas[p1.userId] >= 0 ? "+" : ""}${eloDeltas[p1.userId]}  |  ${p2.username}: ${eloDeltas[p2.userId] >= 0 ? "+" : ""}${eloDeltas[p2.userId]}`);
-    
+
     if (winnerDelta === 0 && loserDelta === 0 && !isDraw) {
       console.error("[elo] ⚠ BOTH DELTAS ARE ZERO for a non-draw — RPC likely failed silently!");
     }
   } catch (err) {
     console.error("[elo-update-error]", err);
   }
+
+  // Audit log match completion
+  await logAction(
+    "match_completed",
+    p1.userId,
+    { headers: {} } as Request,
+    {
+      matchId: room.matchId,
+      winner,
+      explanation,
+      player1_id: p1.userId,
+      player1_username: p1.username,
+      player2_id: p2.userId,
+      player2_username: p2.username,
+      eloDeltas,
+      problemId: room.problem.id,
+      isDraw: winner === "draw",
+    }
+  );
 
   console.log(`[evaluate] players in room ${room.roomId}:`, Array.from(room.players.keys()));
   io.to(room.roomId).emit("reveal", {
@@ -441,6 +596,11 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
       { userId: p2.userId, username: p2.username, code: p2.code, language: p2.language, elo: p2.elo },
     ],
   });
+
+  // Clean up user-to-room mappings after match completes
+  for (const userId of [p1.userId, p2.userId]) {
+    userToRoom.delete(userId);
+  }
 
   setTimeout(() => cleanupRoom(room.roomId), 30_000);
 }
@@ -723,7 +883,7 @@ app.post("/api/nodes/:code/broadcast", requireAuth, async (req: AuthenticatedReq
   }
 });
 
-app.post("/auth/register", async (req, res) => {
+app.post("/auth/register", authLimiter, async (req, res) => {
   const uCheck = validateUsername(req.body?.username);
   if (!uCheck.ok) { res.status(400).json({ error: uCheck.error }); return; }
   const pCheck = validatePassword(req.body?.password);
@@ -745,6 +905,7 @@ app.post("/auth/register", async (req, res) => {
         }
       }
       mockUsers.set(userId, { id: userId, username, password_hash: passwordHash, elo: 1000, wins: 0, losses: 0 });
+      await logAction("register", userId, req as Request, { username });
       const token = signSessionToken(userId, username);
       res.status(201).json({ token, userId, username, elo: 1000 });
       return;
@@ -752,7 +913,7 @@ app.post("/auth/register", async (req, res) => {
 
     // Check if username already exists
     const { data: existing } = await supabase!.from("profiles").select("id").eq("username", username).maybeSingle();
-    if (existing) { res.status(409).json({ error: "Username already taken" }); return; }
+    if (existing) { res.status(400).json({ error: "Registration failed. Try again." }); return; }
 
     const { error } = await supabase.from("profiles").insert({
       id: userId,
@@ -765,7 +926,7 @@ app.post("/auth/register", async (req, res) => {
 
     if (error) {
       if ((error as any).code === "23505") {
-        res.status(409).json({ error: "Username already taken" });
+        res.status(400).json({ error: "Registration failed. Try again." });
         return;
       }
       throw error;
@@ -778,7 +939,7 @@ app.post("/auth/register", async (req, res) => {
   }
 });
 
-app.post("/auth/login", async (req, res) => {
+app.post("/auth/login", authLimiter, async (req, res) => {
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!username || !password) {
@@ -796,9 +957,11 @@ app.post("/auth/login", async (req, res) => {
         }
       }
       if (!foundUser || !verifyPassword(password, foundUser.password_hash)) {
+        await logAction("login_failed", null, req as Request, { username });
         res.status(401).json({ error: "Invalid username or password" });
         return;
       }
+      await logAction("login_success", foundUser.id, req as Request, { username });
       const token = signSessionToken(foundUser.id, foundUser.username);
       res.json({ token, userId: foundUser.id, username: foundUser.username, elo: foundUser.elo });
       return;
@@ -810,14 +973,20 @@ app.post("/auth/login", async (req, res) => {
       .eq("username", username)
       .single();
 
-    if (error || !data) { res.status(401).json({ error: "Invalid username or password" }); return; }
-
-    const user = data as { id: string; username: string; password_hash: string; elo: number };
-    if (!verifyPassword(password, user.password_hash)) {
+    if (error || !data) {
+      await logAction("login_failed", null, req as Request, { username });
       res.status(401).json({ error: "Invalid username or password" });
       return;
     }
 
+    const user = data as { id: string; username: string; password_hash: string; elo: number };
+    if (!verifyPassword(password, user.password_hash)) {
+      await logAction("login_failed", null, req as Request, { username });
+      res.status(401).json({ error: "Invalid username or password" });
+      return;
+    }
+
+    await logAction("login_success", user.id, req as Request, { username });
     const token = signSessionToken(user.id, user.username);
     res.json({ token, userId: user.id, username: user.username, elo: user.elo });
   } catch (err) {
@@ -826,8 +995,20 @@ app.post("/auth/login", async (req, res) => {
   }
 });
 
-app.post("/room/create", requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post("/room/create", matchmakingLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
   const { userId, username } = req.auth!;
+
+  // Per-user: only one active match per user
+  if (userToRoom.has(userId)) {
+    const existingRoomId = userToRoom.get(userId)!;
+    const existingRoom = rooms.get(existingRoomId);
+    if (existingRoom && existingRoom.status !== "completed") {
+      res.status(409).json({ error: "You already have an active match", roomId: existingRoomId });
+      return;
+    }
+    // Clean up stale mapping
+    userToRoom.delete(userId);
+  }
 
   // Fetch this player's ELO for matchmaking
   const playerElo = await fetchPlayerElo(userId);
@@ -841,6 +1022,10 @@ app.post("/room/create", requireAuth, async (req: AuthenticatedRequest, res) => 
       room.players.size < 2 &&
       Math.abs(playerElo - room.creatorElo) <= room.eloRange
     ) {
+      // Per-user: don't let user join two matches
+      if (userToRoom.has(room.creatorId)) {
+        continue; // skip rooms where creator already has an active match elsewhere
+      }
       console.log(`[matchmaking] ${username} (${playerElo}) joined room created by ELO ${room.creatorElo} (range ±${room.eloRange})`);
       res.json({ roomId: room.roomId, joined: true, playerElo });
       return;
@@ -886,6 +1071,7 @@ app.post("/room/create", requireAuth, async (req: AuthenticatedRequest, res) => 
   }, ELO_EXPAND_INTERVAL);
 
   rooms.set(matchId, newRoom);
+  userToRoom.set(userId, matchId);
   console.log(`[matchmaking] ${username} (${playerElo}) created room ${matchId} (range ±${ELO_START_RANGE})`);
   res.json({ roomId: matchId, joined: false, playerElo });
 });
@@ -897,6 +1083,7 @@ io.on("connection", (socket: Socket) => {
 
   // JOIN ROOM (identity verified from Socket.IO handshake JWT)
   socket.on("join_room", async ({ roomId, language = "javascript" }: { roomId: string; language?: string }) => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const userId = socket.data.userId as string;
     const username = socket.data.username as string;
     const room = rooms.get(roomId);
@@ -922,6 +1109,8 @@ io.on("connection", (socket: Socket) => {
       roomId, matchId: room.matchId, problem: room.problem, status: room.status,
       players: Array.from(room.players.values()).map((p) => ({ userId: p.userId, username: p.username, language: p.language, codeLength: p.codeLength, elo: p.elo })),
     });
+
+    userToRoom.set(userId, roomId);
 
     if (room.players.size === 2) {
       room.status = "active";
@@ -952,6 +1141,7 @@ io.on("connection", (socket: Socket) => {
 
   // CODE UPDATE (anti-cheat: only broadcast length)
   socket.on("code_update", ({ code, language }: { code: string; language: string }) => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active") return;
@@ -964,6 +1154,7 @@ io.on("connection", (socket: Socket) => {
 
   // REQUEST DRAW
   socket.on("request_draw", () => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active" || room.drawRequestedBy) return;
@@ -983,6 +1174,7 @@ io.on("connection", (socket: Socket) => {
 
   // CONFIRM DRAW
   socket.on("confirm_draw", async () => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const room = getRoomBySocket(socket.id);
     if (!room || room.status !== "active" || !room.drawRequestedBy) return;
     room.drawRequestedBy = null;
@@ -991,6 +1183,7 @@ io.on("connection", (socket: Socket) => {
 
   // REJECT DRAW
   socket.on("reject_draw", () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room) return;
@@ -1001,6 +1194,7 @@ io.on("connection", (socket: Socket) => {
 
   // REQUEST FINISH EARLY
   socket.on("request_finish", () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active" || room.finishRequestedBy) return;
@@ -1014,6 +1208,7 @@ io.on("connection", (socket: Socket) => {
 
   // CONFIRM FINISH EARLY
   socket.on("confirm_finish", async () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     if (!room || room.status !== "active" || !room.finishRequestedBy) return;
     room.finishRequestedBy = null;
@@ -1023,6 +1218,7 @@ io.on("connection", (socket: Socket) => {
 
   // REJECT FINISH EARLY
   socket.on("reject_finish", () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room) return;
@@ -1033,6 +1229,7 @@ io.on("connection", (socket: Socket) => {
 
   // CHAT (plain text — rendered safely in React without dangerouslySetInnerHTML)
   socket.on("chat_message", ({ message }: { message: string }) => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || typeof message !== "string") return;
@@ -1089,6 +1286,8 @@ io.on("connection", (socket: Socket) => {
 
   // DISCONNECT
   socket.on("disconnect", () => {
+    const ip = socket.handshake.address;
+    trackConnection(ip, false);
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     console.log(`[disconnect] ${socket.id}`);
@@ -1098,6 +1297,7 @@ io.on("connection", (socket: Socket) => {
       room.players.delete(userId);
       socketToRoom.delete(socket.id);
       socketToUser.delete(socket.id);
+      userToRoom.delete(userId);
       if (room.status === "active" && player) {
         const remaining = Array.from(room.players.values())[0];
         socket.to(room.roomId).emit("opponent_disconnected", {
@@ -1113,18 +1313,24 @@ io.on("connection", (socket: Socket) => {
               const winner: "player1" | "player2" = remaining.userId === p1.userId ? "player1" : "player2";
               const eloDeltas: Record<string, number> = {};
               try {
-                await supabase.from("matches").update({
-                  status: "completed",
-                  winner,
-                  player1_code: snapshotPlayers[0].code,
-                  player2_code: snapshotPlayers[1].code,
-                  player1_lang: snapshotPlayers[0].language,
-                  player2_lang: snapshotPlayers[1].language,
-                  ended_at: new Date().toISOString(),
-                }).eq("id", room.matchId);
-                const { winnerDelta, loserDelta } = await callEloUpdate(room.matchId, remaining.userId, userId, false);
-                eloDeltas[remaining.userId] = winnerDelta;
-                eloDeltas[userId] = loserDelta;
+                // Idempotency: only mark completed if not already completed
+                const { data: existing } = await supabase.from("matches").select("status").eq("id", room.matchId).single();
+                if (existing?.status === "completed") {
+                  console.log(`[forfeit] Match ${room.matchId} already completed, skipping duplicate`);
+                } else {
+                  await supabase.from("matches").update({
+                    status: "completed",
+                    winner,
+                    player1_code: snapshotPlayers[0].code,
+                    player2_code: snapshotPlayers[1].code,
+                    player1_lang: snapshotPlayers[0].language,
+                    player2_lang: snapshotPlayers[1].language,
+                    ended_at: new Date().toISOString(),
+                  }).eq("id", room.matchId);
+                  const { winnerDelta, loserDelta } = await callEloUpdate(room.matchId, remaining.userId, userId, false);
+                  eloDeltas[remaining.userId] = winnerDelta;
+                  eloDeltas[userId] = loserDelta;
+                }
               } catch (err) {
                 console.error("[forfeit-error]", err);
               }
