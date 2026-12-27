@@ -843,7 +843,7 @@ app.post("/auth/register", authLimiter, async (req, res) => {
 
     // Check if username already exists
     const { data: existing } = await supabase!.from("profiles").select("id").eq("username", username).maybeSingle();
-    if (existing) { res.status(409).json({ error: "Username already taken" }); return; }
+    if (existing) { res.status(400).json({ error: "Registration failed. Try again." }); return; }
 
     const { error } = await supabase.from("profiles").insert({
       id: userId,
@@ -856,7 +856,7 @@ app.post("/auth/register", authLimiter, async (req, res) => {
 
     if (error) {
       if ((error as any).code === "23505") {
-        res.status(409).json({ error: "Username already taken" });
+        res.status(400).json({ error: "Registration failed. Try again." });
         return;
       }
       throw error;
