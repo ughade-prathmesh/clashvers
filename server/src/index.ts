@@ -149,6 +149,7 @@ interface Room {
 const rooms = new Map<string, Room>();
 const socketToRoom = new Map<string, string>();
 const socketToUser = new Map<string, string>();
+const userToRoom = new Map<string, string>();
 
 const RATE_LIMIT_MAX = 5;
 const RATE_LIMIT_WINDOW = 1000;
@@ -319,6 +320,7 @@ function cleanupRoom(roomId: string) {
   for (const [, player] of room.players) {
     socketToRoom.delete(player.socketId);
     socketToUser.delete(player.socketId);
+    userToRoom.delete(player.userId);
   }
   rooms.delete(roomId);
   console.log(`[cleanup] Room ${roomId} destroyed.`);
@@ -475,6 +477,26 @@ Decide who wins. Return ONLY parseable JSON matching exactly this schema, withou
 
 async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2" | "draw") {
   if (room.status === "completed") return;
+
+  // Idempotency: check if match is already completed in the database
+  if (!isMockMode) {
+    try {
+      const { data: existingMatch } = await supabase!
+        .from("matches")
+        .select("status, winner")
+        .eq("id", room.matchId)
+        .single();
+      if (existingMatch && existingMatch.status === "completed") {
+        room.status = "completed";
+        if (room.matchTimer) { clearTimeout(room.matchTimer); room.matchTimer = undefined; }
+        if (room.eloExpandTimer) { clearInterval(room.eloExpandTimer); room.eloExpandTimer = undefined; }
+        return;
+      }
+    } catch (err) {
+      console.error("[idempotency-check-error]", err);
+    }
+  }
+
   room.status = "completed";
   if (room.matchTimer) { clearTimeout(room.matchTimer); room.matchTimer = undefined; }
   if (room.eloExpandTimer) { clearInterval(room.eloExpandTimer); room.eloExpandTimer = undefined; }
@@ -574,6 +596,11 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
       { userId: p2.userId, username: p2.username, code: p2.code, language: p2.language, elo: p2.elo },
     ],
   });
+
+  // Clean up user-to-room mappings after match completes
+  for (const userId of [p1.userId, p2.userId]) {
+    userToRoom.delete(userId);
+  }
 
   setTimeout(() => cleanupRoom(room.roomId), 30_000);
 }
@@ -971,6 +998,18 @@ app.post("/auth/login", authLimiter, async (req, res) => {
 app.post("/room/create", matchmakingLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
   const { userId, username } = req.auth!;
 
+  // Per-user: only one active match per user
+  if (userToRoom.has(userId)) {
+    const existingRoomId = userToRoom.get(userId)!;
+    const existingRoom = rooms.get(existingRoomId);
+    if (existingRoom && existingRoom.status !== "completed") {
+      res.status(409).json({ error: "You already have an active match", roomId: existingRoomId });
+      return;
+    }
+    // Clean up stale mapping
+    userToRoom.delete(userId);
+  }
+
   // Fetch this player's ELO for matchmaking
   const playerElo = await fetchPlayerElo(userId);
   console.log(`[matchmaking] ${username} ELO=${playerElo} searching for room…`);
@@ -983,6 +1022,10 @@ app.post("/room/create", matchmakingLimiter, requireAuth, async (req: Authentica
       room.players.size < 2 &&
       Math.abs(playerElo - room.creatorElo) <= room.eloRange
     ) {
+      // Per-user: don't let user join two matches
+      if (userToRoom.has(room.creatorId)) {
+        continue; // skip rooms where creator already has an active match elsewhere
+      }
       console.log(`[matchmaking] ${username} (${playerElo}) joined room created by ELO ${room.creatorElo} (range ±${room.eloRange})`);
       res.json({ roomId: room.roomId, joined: true, playerElo });
       return;
@@ -1028,6 +1071,7 @@ app.post("/room/create", matchmakingLimiter, requireAuth, async (req: Authentica
   }, ELO_EXPAND_INTERVAL);
 
   rooms.set(matchId, newRoom);
+  userToRoom.set(userId, matchId);
   console.log(`[matchmaking] ${username} (${playerElo}) created room ${matchId} (range ±${ELO_START_RANGE})`);
   res.json({ roomId: matchId, joined: false, playerElo });
 });
@@ -1065,6 +1109,8 @@ io.on("connection", (socket: Socket) => {
       roomId, matchId: room.matchId, problem: room.problem, status: room.status,
       players: Array.from(room.players.values()).map((p) => ({ userId: p.userId, username: p.username, language: p.language, codeLength: p.codeLength, elo: p.elo })),
     });
+
+    userToRoom.set(userId, roomId);
 
     if (room.players.size === 2) {
       room.status = "active";
@@ -1251,6 +1297,7 @@ io.on("connection", (socket: Socket) => {
       room.players.delete(userId);
       socketToRoom.delete(socket.id);
       socketToUser.delete(socket.id);
+      userToRoom.delete(userId);
       if (room.status === "active" && player) {
         const remaining = Array.from(room.players.values())[0];
         socket.to(room.roomId).emit("opponent_disconnected", {
@@ -1266,18 +1313,24 @@ io.on("connection", (socket: Socket) => {
               const winner: "player1" | "player2" = remaining.userId === p1.userId ? "player1" : "player2";
               const eloDeltas: Record<string, number> = {};
               try {
-                await supabase.from("matches").update({
-                  status: "completed",
-                  winner,
-                  player1_code: snapshotPlayers[0].code,
-                  player2_code: snapshotPlayers[1].code,
-                  player1_lang: snapshotPlayers[0].language,
-                  player2_lang: snapshotPlayers[1].language,
-                  ended_at: new Date().toISOString(),
-                }).eq("id", room.matchId);
-                const { winnerDelta, loserDelta } = await callEloUpdate(room.matchId, remaining.userId, userId, false);
-                eloDeltas[remaining.userId] = winnerDelta;
-                eloDeltas[userId] = loserDelta;
+                // Idempotency: only mark completed if not already completed
+                const { data: existing } = await supabase.from("matches").select("status").eq("id", room.matchId).single();
+                if (existing?.status === "completed") {
+                  console.log(`[forfeit] Match ${room.matchId} already completed, skipping duplicate`);
+                } else {
+                  await supabase.from("matches").update({
+                    status: "completed",
+                    winner,
+                    player1_code: snapshotPlayers[0].code,
+                    player2_code: snapshotPlayers[1].code,
+                    player1_lang: snapshotPlayers[0].language,
+                    player2_lang: snapshotPlayers[1].language,
+                    ended_at: new Date().toISOString(),
+                  }).eq("id", room.matchId);
+                  const { winnerDelta, loserDelta } = await callEloUpdate(room.matchId, remaining.userId, userId, false);
+                  eloDeltas[remaining.userId] = winnerDelta;
+                  eloDeltas[userId] = loserDelta;
+                }
               } catch (err) {
                 console.error("[forfeit-error]", err);
               }
