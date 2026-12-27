@@ -1,20 +1,24 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { API_URL, getStoredSession, saveSession, clearSession, getAuthHeaders } from '@/lib/auth';
 import { Sword, BarChart2, Trophy, User, LogOut } from 'lucide-react';
 
 export default function HomePage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [userId, setUserId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [finding, setFinding] = useState(false);
   const [error, setError] = useState('');
   const [playerStats, setPlayerStats] = useState<{ elo: number; wins: number; losses: number } | null>(null);
+  const [checked, setChecked] = useState(false);
+
+  const loginParam = searchParams.get('login');
 
   useEffect(() => {
     const session = getStoredSession();
@@ -23,7 +27,17 @@ export default function HomePage() {
       setUsername(session.username);
       fetchStats(session.userId);
     }
+    setChecked(true);
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    if (!checked) return;
+    // Logged-out visitors without ?login=1 go to landing page
+    if (!userId && !loginParam) {
+      window.location.href = '/landing.html';
+    }
+  }, [checked, userId, loginParam]);
 
   async function fetchStats(uid: string) {
     try {
@@ -111,6 +125,24 @@ export default function HomePage() {
     }
   }
 
+  // Wait for login check before rendering
+  if (!checked) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  // Logged-out without ?login=1 → redirecting to landing
+  if (!userId && !loginParam) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col items-center justify-center relative overflow-hidden">
       {/* Full-screen background image */}
@@ -194,6 +226,23 @@ export default function HomePage() {
               padding: '3rem 3.5rem 2.5rem',
             }}
           >
+            {/* Back to home (landing page) */}
+            <a
+              href="/landing.html"
+              style={{
+                color: 'rgba(255,255,255,0.45)',
+                fontSize: 14,
+                textDecoration: 'none',
+                marginBottom: 16,
+                display: 'inline-block',
+                transition: 'color 0.2s',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.8)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.45)'; }}
+            >
+              ← Back to home
+            </a>
+
             {/* Top accent line */}
             <div className="h-0.5 w-24 mx-auto mb-8 rounded-full" style={{ background: 'linear-gradient(90deg, transparent, var(--accent-red), transparent)' }} />
 
