@@ -78,6 +78,29 @@ function getOptionalAuth(req: Request): { userId: string; username: string } | n
   return payload ? { userId: payload.sub, username: payload.username } : null;
 }
 
+// ── Audit logging (append-only) ───────────────────────────────────────────
+async function logAction(
+  action: string,
+  userId: string | null,
+  req: Request,
+  metadata?: Record<string, unknown>
+) {
+  try {
+    await supabase!.from("audit_logs").insert({
+      user_id: userId,
+      action,
+      ip_address: req.headers["x-forwarded-for"] as string
+        || req.socket.remoteAddress
+        || undefined,
+      user_agent: req.headers["user-agent"],
+      metadata: metadata ?? {},
+    });
+  } catch (err) {
+    // Never let logging block a user response
+    console.error("[audit-log-error]", err);
+  }
+}
+
 const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
   .split(",")
   .map((o) => o.trim())
@@ -513,13 +536,32 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
     eloDeltas[winnerId] = winnerDelta;
     eloDeltas[loserId]  = loserDelta;
     console.log(`[elo] result → ${p1.username}: ${eloDeltas[p1.userId] >= 0 ? "+" : ""}${eloDeltas[p1.userId]}  |  ${p2.username}: ${eloDeltas[p2.userId] >= 0 ? "+" : ""}${eloDeltas[p2.userId]}`);
-    
+
     if (winnerDelta === 0 && loserDelta === 0 && !isDraw) {
       console.error("[elo] ⚠ BOTH DELTAS ARE ZERO for a non-draw — RPC likely failed silently!");
     }
   } catch (err) {
     console.error("[elo-update-error]", err);
   }
+
+  // Audit log match completion
+  await logAction(
+    "match_completed",
+    p1.userId,
+    { headers: {} } as Request,
+    {
+      matchId: room.matchId,
+      winner,
+      explanation,
+      player1_id: p1.userId,
+      player1_username: p1.username,
+      player2_id: p2.userId,
+      player2_username: p2.username,
+      eloDeltas,
+      problemId: room.problem.id,
+      isDraw: winner === "draw",
+    }
+  );
 
   console.log(`[evaluate] players in room ${room.roomId}:`, Array.from(room.players.keys()));
   io.to(room.roomId).emit("reveal", {
@@ -836,6 +878,7 @@ app.post("/auth/register", authLimiter, async (req, res) => {
         }
       }
       mockUsers.set(userId, { id: userId, username, password_hash: passwordHash, elo: 1000, wins: 0, losses: 0 });
+      await logAction("register", userId, req as Request, { username });
       const token = signSessionToken(userId, username);
       res.status(201).json({ token, userId, username, elo: 1000 });
       return;
@@ -887,9 +930,11 @@ app.post("/auth/login", authLimiter, async (req, res) => {
         }
       }
       if (!foundUser || !verifyPassword(password, foundUser.password_hash)) {
+        await logAction("login_failed", null, req as Request, { username });
         res.status(401).json({ error: "Invalid username or password" });
         return;
       }
+      await logAction("login_success", foundUser.id, req as Request, { username });
       const token = signSessionToken(foundUser.id, foundUser.username);
       res.json({ token, userId: foundUser.id, username: foundUser.username, elo: foundUser.elo });
       return;
@@ -901,14 +946,20 @@ app.post("/auth/login", authLimiter, async (req, res) => {
       .eq("username", username)
       .single();
 
-    if (error || !data) { res.status(401).json({ error: "Invalid username or password" }); return; }
-
-    const user = data as { id: string; username: string; password_hash: string; elo: number };
-    if (!verifyPassword(password, user.password_hash)) {
+    if (error || !data) {
+      await logAction("login_failed", null, req as Request, { username });
       res.status(401).json({ error: "Invalid username or password" });
       return;
     }
 
+    const user = data as { id: string; username: string; password_hash: string; elo: number };
+    if (!verifyPassword(password, user.password_hash)) {
+      await logAction("login_failed", null, req as Request, { username });
+      res.status(401).json({ error: "Invalid username or password" });
+      return;
+    }
+
+    await logAction("login_success", user.id, req as Request, { username });
     const token = signSessionToken(user.id, user.username);
     res.json({ token, userId: user.id, username: user.username, elo: user.elo });
   } catch (err) {
