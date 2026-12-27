@@ -91,6 +91,7 @@ export default function HomePage() {
     setPlayerStats(null);
     setUsername('');
     setPassword('');
+    router.push('/?login=1');
   }
 
   async function handleFindMatch() {

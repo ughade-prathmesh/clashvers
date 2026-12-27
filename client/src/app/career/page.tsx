@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL, getStoredSession, getAuthHeaders, clearSession } from '@/lib/auth';
+import { API_URL, getStoredSession, getAuthHeaders, clearSession, navigateToLobby } from '@/lib/auth';
 
 interface PlayerProfile {
   id: string;
@@ -116,7 +116,7 @@ export default function CareerPage() {
       {/* Navigation - Fixed at corners */}
       <div className="absolute top-6 left-6 z-50">
         <button
-          onClick={() => router.push('/')}
+          onClick={() => navigateToLobby(router)}
           className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest bg-black/40"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
         >
@@ -175,7 +175,7 @@ export default function CareerPage() {
                 </p>
               </div>
               <button
-                onClick={() => router.push('/')}
+                onClick={() => router.push('/?login=1')}
                 className="px-10 py-4 rounded-xl font-bold text-white text-base uppercase tracking-widest transition-all hover:brightness-110 active:scale-[0.98] w-full"
                 style={{
                   background: 'linear-gradient(135deg, #cc0000, #ff003c)',

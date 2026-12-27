@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useSocket } from '@/hooks/useSocket';
-import { getStoredSession } from '@/lib/auth';
+import { getStoredSession, navigateToLobby } from '@/lib/auth';
 import { Trophy, Users, MessageSquare, Send, Clock, Play, Handshake, ChevronLeft, ChevronRight, Terminal, Info, ShieldAlert, CheckCircle2, User } from 'lucide-react';
 import clsx from 'clsx';
 
