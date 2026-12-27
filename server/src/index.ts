@@ -5,6 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import cors from "cors";
 import dotenv from "dotenv";
 import crypto from "crypto";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
 import {
   hashPassword,
   verifyPassword,
@@ -146,18 +148,98 @@ const PROBLEMS = QUESTIONS.map((q) => ({
 // ── Server ─────────────────────────────────────────────────────────────────
 
 const app = express();
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (isOriginAllowed(origin)) callback(null, true);
-      else callback(new Error(`CORS blocked for origin: ${origin}`));
+
+// ── Helmet security headers ──
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
+      connectSrc: ["'self'", "https://generativelanguage.googleapis.com"],
+      imgSrc: ["'self'", "data:", "https:"],
     },
-    credentials: true,
-  })
-);
+  },
+  crossOriginEmbedderPolicy: false, // allow cross-origin images/iframe usage
+  hsts: { maxAge: 31536000, includeSubDomains: true, preload: true },
+  frameguard: { action: "deny" },
+}));
+
+// ── Global rate limit: 100 req/min per IP ──
+const globalLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 100,
+  message: { error: "Too many requests. Slow down." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use(globalLimiter);
+app.use(cors({
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) callback(null, true);
+    else callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "256kb" }));
 
+// ── Auth rate limit: 10 req/min per IP ──
+const authLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  message: { error: "Too many auth attempts. Try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// ── Matchmaking rate limit: 30 req/min per IP ──
+const matchmakingLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: { error: "Too many matchmaking requests. Try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 const httpServer = createServer(app);
+
+// ── Socket rate limiting ──
+const SOCKET_RATE_MAX = 20;
+const SOCKET_RATE_WINDOW = 60 * 1000;
+const socketRateMap = new Map<string, { count: number; windowStart: number }>();
+
+function isSocketRateLimited(socketId: string): boolean {
+  const now = Date.now();
+  const entry = socketRateMap.get(socketId);
+  if (!entry || now - entry.windowStart > SOCKET_RATE_WINDOW) {
+    socketRateMap.set(socketId, { count: 1, windowStart: now });
+    return false;
+  }
+  entry.count++;
+  if (entry.count > SOCKET_RATE_MAX) return true;
+  return false;
+}
+
+// Clean up old socket rate entries periodically
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, entry] of socketRateMap) {
+    if (now - entry.windowStart > SOCKET_RATE_WINDOW * 2) socketRateMap.delete(id);
+  }
+}, SOCKET_RATE_WINDOW * 2);
+
+// ── Socket connection limits ──
+const MAX_CONNECTIONS_PER_IP = 10;
+const ipConnectionMap = new Map<string, number>();
+
+function trackConnection(ip: string, increment: boolean): number {
+  const count = (ipConnectionMap.get(ip) || 0) + (increment ? 1 : -1);
+  if (count <= 0) { ipConnectionMap.delete(ip); return 0; }
+  ipConnectionMap.set(ip, count);
+  return count;
+}
+
 const io = new Server(httpServer, {
   cors: {
     origin: (origin, callback) => {
@@ -171,11 +253,20 @@ const io = new Server(httpServer, {
 
 // Authenticate every Socket.IO connection via signed session token
 io.use((socket, next) => {
+  // Connection limit per IP
+  const ip = socket.handshake.address;
+  const count = trackConnection(ip, true);
+  if (count > MAX_CONNECTIONS_PER_IP) {
+    trackConnection(ip, false);
+    return next(new Error("TOO_MANY_CONNECTIONS"));
+  }
+
   const token = typeof socket.handshake.auth?.token === "string"
     ? socket.handshake.auth.token
     : undefined;
   const payload = verifySessionToken(token);
   if (!payload) {
+    trackConnection(ip, false);
     return next(new Error("UNAUTHORIZED"));
   }
   socket.data.userId = payload.sub;
@@ -723,7 +814,7 @@ app.post("/api/nodes/:code/broadcast", requireAuth, async (req: AuthenticatedReq
   }
 });
 
-app.post("/auth/register", async (req, res) => {
+app.post("/auth/register", authLimiter, async (req, res) => {
   const uCheck = validateUsername(req.body?.username);
   if (!uCheck.ok) { res.status(400).json({ error: uCheck.error }); return; }
   const pCheck = validatePassword(req.body?.password);
@@ -778,7 +869,7 @@ app.post("/auth/register", async (req, res) => {
   }
 });
 
-app.post("/auth/login", async (req, res) => {
+app.post("/auth/login", authLimiter, async (req, res) => {
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!username || !password) {
@@ -826,7 +917,7 @@ app.post("/auth/login", async (req, res) => {
   }
 });
 
-app.post("/room/create", requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post("/room/create", matchmakingLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
   const { userId, username } = req.auth!;
 
   // Fetch this player's ELO for matchmaking
@@ -897,6 +988,7 @@ io.on("connection", (socket: Socket) => {
 
   // JOIN ROOM (identity verified from Socket.IO handshake JWT)
   socket.on("join_room", async ({ roomId, language = "javascript" }: { roomId: string; language?: string }) => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const userId = socket.data.userId as string;
     const username = socket.data.username as string;
     const room = rooms.get(roomId);
@@ -952,6 +1044,7 @@ io.on("connection", (socket: Socket) => {
 
   // CODE UPDATE (anti-cheat: only broadcast length)
   socket.on("code_update", ({ code, language }: { code: string; language: string }) => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active") return;
@@ -964,6 +1057,7 @@ io.on("connection", (socket: Socket) => {
 
   // REQUEST DRAW
   socket.on("request_draw", () => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active" || room.drawRequestedBy) return;
@@ -983,6 +1077,7 @@ io.on("connection", (socket: Socket) => {
 
   // CONFIRM DRAW
   socket.on("confirm_draw", async () => {
+    if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const room = getRoomBySocket(socket.id);
     if (!room || room.status !== "active" || !room.drawRequestedBy) return;
     room.drawRequestedBy = null;
@@ -991,6 +1086,7 @@ io.on("connection", (socket: Socket) => {
 
   // REJECT DRAW
   socket.on("reject_draw", () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room) return;
@@ -1001,6 +1097,7 @@ io.on("connection", (socket: Socket) => {
 
   // REQUEST FINISH EARLY
   socket.on("request_finish", () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active" || room.finishRequestedBy) return;
@@ -1014,6 +1111,7 @@ io.on("connection", (socket: Socket) => {
 
   // CONFIRM FINISH EARLY
   socket.on("confirm_finish", async () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     if (!room || room.status !== "active" || !room.finishRequestedBy) return;
     room.finishRequestedBy = null;
@@ -1023,6 +1121,7 @@ io.on("connection", (socket: Socket) => {
 
   // REJECT FINISH EARLY
   socket.on("reject_finish", () => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room) return;
@@ -1033,6 +1132,7 @@ io.on("connection", (socket: Socket) => {
 
   // CHAT (plain text — rendered safely in React without dangerouslySetInnerHTML)
   socket.on("chat_message", ({ message }: { message: string }) => {
+    if (isSocketRateLimited(socket.id)) return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || typeof message !== "string") return;
@@ -1089,6 +1189,8 @@ io.on("connection", (socket: Socket) => {
 
   // DISCONNECT
   socket.on("disconnect", () => {
+    const ip = socket.handshake.address;
+    trackConnection(ip, false);
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     console.log(`[disconnect] ${socket.id}`);
