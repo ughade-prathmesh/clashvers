@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { API_URL, getStoredSession, saveSession, clearSession, getAuthHeaders } from '@/lib/auth';
+import { Sword, BarChart2, Trophy, User, LogOut } from 'lucide-react';
 
 export default function HomePage() {
   const router = useRouter();
@@ -128,25 +129,43 @@ export default function HomePage() {
       <div className="absolute top-6 right-6 flex gap-3 z-50">
         <button
           onClick={() => router.push('/hub')}
-          className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest"
+          className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest flex items-center gap-2"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.4)', textShadow: '0 0 10px rgba(255,0,60,0.2)' }}
         >
-          📡 Community Hub
+          <User className="w-4 h-4" /> Community Hub
         </button>
         <button
           onClick={() => router.push('/career')}
-          className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest"
+          className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest flex items-center gap-2"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.4)' }}
         >
-          📊 Career
+          <BarChart2 className="w-4 h-4" /> Career
         </button>
         <button
           onClick={() => router.push('/leaderboard')}
-          className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest"
+          className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest flex items-center gap-2"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.4)' }}
         >
-          🏆 Leaderboard
+          <Trophy className="w-4 h-4" /> Leaderboard
         </button>
+        {userId && (
+          <button
+            onClick={handleLogout}
+            className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest flex items-center gap-2"
+            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.4)' }}
+          >
+            <LogOut className="w-4 h-4" /> Log Out
+          </button>
+        )}
+        {!userId && (
+          <button
+            onClick={() => router.push('/auth/login')}
+            className="px-5 py-2.5 rounded-lg font-bold text-xs border transition-all hover:border-red-500/50 hover:text-white uppercase tracking-widest flex items-center gap-2"
+            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.4)' }}
+          >
+            <LogOut className="w-4 h-4" /> Login
+          </button>
+        )}
       </div>
 
       {/* Hero Content */}
@@ -156,7 +175,7 @@ export default function HomePage() {
         <div className="animate-float">
           <div className="text-8xl font-bold tracking-tight drop-shadow-2xl">
             <span className="text-white">clash</span>
-            <span style={{ color: 'var(--accent-red)', textShadow: '0 0 40px rgba(255,0,60,0.6)' }}>vers</span>
+            <span style={{ color: 'var(--accent-red)', textShadow: '0 0 40px rgba(255,0,60,0.6)' }}>verse</span>
           </div>
           <div className="text-sm tracking-[0.5em] uppercase mt-3 font-medium" style={{ color: 'var(--text-muted)' }}>
             1v1 Real-Time Coding PvP
@@ -266,7 +285,7 @@ export default function HomePage() {
                 className="w-16 h-16 rounded-full flex items-center justify-center text-2xl mb-1"
                 style={{ background: 'linear-gradient(135deg, #3a0000, #660000)', border: '2px solid rgba(255,0,60,0.4)', boxShadow: '0 0 20px rgba(255,0,60,0.2)' }}
               >
-                ⚔️
+                <Sword className="w-8 h-8 text-white" />
               </div>
               <span className="text-xs uppercase tracking-[0.3em]" style={{ color: 'var(--text-muted)' }}>Authenticated Player</span>
               <span className="text-5xl font-bold text-white tracking-tight">{username}</span>
@@ -311,7 +330,11 @@ export default function HomePage() {
                   <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   Searching...
                 </span>
-              ) : '⚔  Find Match'}
+              ) : (
+                <span className="flex items-center justify-center gap-3">
+                  <Sword className="w-6 h-6" /> Find Match
+                </span>
+              )}
             </button>
 
             <button onClick={handleLogout} className="text-xs text-slate-600 hover:text-red-400 transition-colors uppercase tracking-widest font-bold">

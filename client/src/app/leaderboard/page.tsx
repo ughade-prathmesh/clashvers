@@ -53,7 +53,7 @@ export default function LeaderboardPage() {
           <span style={{ color: 'var(--accent-purple)' }}>Leaderboard</span>
         </h1>
         <p className="text-sm mb-6" style={{ color: 'var(--text-muted)' }}>
-          Top clashvers Players by ELO Rating
+          Top clashverse Players by ELO Rating
         </p>
 
         <button

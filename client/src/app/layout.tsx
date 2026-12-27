@@ -5,7 +5,7 @@ import './globals.css';
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 
 export const metadata: Metadata = {
-  title: 'clashvers — 1v1 Coding PvP',
+  title: 'clashverse — 1v1 Coding PvP',
   description: 'Real-time 1v1 competitive coding battles. Solve problems faster than your opponent.',
 };
 

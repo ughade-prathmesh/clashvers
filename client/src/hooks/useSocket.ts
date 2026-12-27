@@ -95,14 +95,14 @@ export function useSocket() {
       setGameState(prev => ({ ...prev, players: prev.players.map(pl => pl.userId === p.userId ? { ...pl, codeLength: p.codeLength, language: p.language } : pl) }));
     });
 
-    socket.on('reveal', (p: RevealPayload) => update({ status: 'revealed', revealData: p, eloDeltas: p.eloDeltas, aiEvaluating: false }));
+    socket.on('reveal', (p: RevealPayload) => update({ status: 'revealed', revealData: p, eloDeltas: p.eloDeltas, aiEvaluating: false, finishPending: false, finishRequesterName: null, drawPending: false, drawRequesterName: null }));
 
     socket.on('chat_message', (msg: ChatMessage) => {
       setGameState(prev => ({ ...prev, chatMessages: [...prev.chatMessages, msg] }));
     });
 
     socket.on('opponent_disconnected', ({ message }: { username: string; message: string }) => {
-      update({ errorMessage: message });
+      update({ errorMessage: message, matchStartedAt: null });
     });
 
     socket.on('error_msg', ({ message }: { message: string }) => update({ errorMessage: message }));

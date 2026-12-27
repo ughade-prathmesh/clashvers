@@ -15,26 +15,45 @@ import {
   validatePassword,
   warnIfEphemeralSecret,
 } from "./auth";
+import questionRoutes from "./routes/questionRoutes";
+import { QUESTIONS } from "./data/questions";
 
 dotenv.config();
 warnIfEphemeralSecret();
 
-const supabaseUrl = process.env.SUPABASE_URL?.trim();
-const supabaseServerKey = (
-  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY
-)?.trim();
+const supabaseUrl = process.env.SUPABASE_URL?.trim() || undefined;
+const supabaseServerKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY)?.trim();
 
-if (!supabaseUrl || !supabaseServerKey || supabaseServerKey.includes("YOUR_NEW_")) {
-  console.error(
-    "\n[startup-error] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY) in server/.env.\n" +
-      "Copy your secret/service_role key from Supabase Dashboard -> Settings -> API Keys.\n"
-  );
-  process.exit(1);
+const isMockMode = !supabaseUrl || supabaseUrl.includes("placeholder") || (supabaseServerKey && (supabaseServerKey.includes("placeholder") || supabaseServerKey.includes("YOUR_NEW_")));
+
+if (isMockMode) {
+  console.log("\n⚠️ [mock-mode] Running in local mock mode without a real Supabase backend.\n");
 }
 
-const supabase = createClient(supabaseUrl, supabaseServerKey, {
+const mockQueryBuilder: any = {
+  select: () => mockQueryBuilder,
+  eq: () => mockQueryBuilder,
+  or: () => mockQueryBuilder,
+  order: () => mockQueryBuilder,
+  limit: () => Promise.resolve({ data: [], error: null }),
+  single: () => Promise.resolve({ data: null, error: null }),
+  maybeSingle: () => Promise.resolve({ data: null, error: null }),
+  insert: () => Promise.resolve({ data: { id: "mock-id" }, error: null }),
+  update: () => Promise.resolve({ data: null, error: null }),
+};
+
+const mockSupabase = {
+  from: () => mockQueryBuilder,
+  rpc: () => Promise.resolve({ data: null, error: null }),
+};
+
+// Supabase client
+const supabase = isMockMode ? (mockSupabase as any) : createClient(supabaseUrl as string, supabaseServerKey as string, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
+
+// In-memory mock store for local testing
+const mockUsers = new Map<string, { id: string; username: string; password_hash: string; elo: number; wins: number; losses: number }>();
 
 interface AuthenticatedRequest extends Request {
   auth?: { userId: string; username: string };
@@ -116,13 +135,13 @@ const ELO_MAX_RANGE = 600;
 
 // ── Problems ───────────────────────────────────────────────────────────────
 
-const PROBLEMS = [
-  { id: "two-sum", title: "Two Sum", description: "Given an array of integers `nums` and an integer `target`, return indices of the two numbers such that they add up to target. You may assume exactly one solution exists.", examples: "Input: nums = [2,7,11,15], target = 9\nOutput: [0,1]\n\nInput: nums = [3,2,4], target = 6\nOutput: [1,2]" },
-  { id: "reverse-string", title: "Reverse String", description: "Write a function that reverses a string. The input string is given as an array of characters `s`. Modify the input array in-place with O(1) extra memory.", examples: 'Input: s = ["h","e","l","l","o"]\nOutput: ["o","l","l","e","h"]' },
-  { id: "fizzbuzz", title: "FizzBuzz", description: 'Given an integer n, return a string array where answer[i] is "FizzBuzz" if divisible by 3 and 5, "Fizz" if by 3, "Buzz" if by 5, otherwise the number as a string.', examples: 'Input: n = 5\nOutput: ["1","2","Fizz","4","Buzz"]' },
-  { id: "palindrome", title: "Valid Palindrome", description: "A phrase is a palindrome if, after removing non-alphanumeric chars and lowercasing, it reads the same forward and backward. Return true/false.", examples: 'Input: s = "A man, a plan, a canal: Panama"\nOutput: true' },
-  { id: "max-subarray", title: "Maximum Subarray", description: "Given an integer array nums, find the subarray with the largest sum and return its sum.", examples: "Input: nums = [-2,1,-3,4,-1,2,1,-5,4]\nOutput: 6" },
-];
+// PROBLEMS now sourced from questions.ts (50 questions)
+const PROBLEMS = QUESTIONS.map((q) => ({
+  id: q.id,
+  title: q.title,
+  description: q.description,
+  examples: q.examples.map((e) => `Input: ${e.input}\nOutput: ${e.output}`).join("\n\n"),
+}));
 
 // ── Server ─────────────────────────────────────────────────────────────────
 
@@ -198,12 +217,15 @@ function getRandomProblem() {
 /** Fetch player ELO from Supabase profiles. Does NOT auto-create anymore. */
 async function fetchPlayerElo(userId: string): Promise<number> {
   try {
-    const { data, error } = await supabase
+    if (isMockMode) {
+      const user = mockUsers.get(userId);
+      return user?.elo ?? 1000;
+    }
+    const { data, error } = await supabase!
       .from("profiles")
       .select("elo")
       .eq("id", userId)
       .single();
-      
     if (error || !data) return 1000;
     return (data as any).elo ?? 1000;
   } catch (err) {
@@ -224,6 +246,14 @@ async function callEloUpdate(
   isDraw: boolean
 ): Promise<{ winnerDelta: number; loserDelta: number }> {
   try {
+    if (isMockMode) {
+      if (isDraw) return { winnerDelta: 0, loserDelta: 0 };
+      const winner = mockUsers.get(winnerId);
+      const loser = mockUsers.get(loserId);
+      if (winner) { winner.elo += 20; winner.wins += 1; }
+      if (loser) { loser.elo = Math.max(0, loser.elo - 20); loser.losses += 1; }
+      return { winnerDelta: 20, loserDelta: -20 };
+    }
     console.log(`[callEloUpdate] calling RPC with matchId=${matchId} winnerId=${winnerId} loserId=${loserId} isDraw=${isDraw}`);
     const { error } = await supabase.rpc("update_elo_and_stats", {
       p_winner_id: winnerId,
@@ -400,6 +430,7 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
     console.error("[elo-update-error]", err);
   }
 
+  console.log(`[evaluate] players in room ${room.roomId}:`, Array.from(room.players.keys()));
   io.to(room.roomId).emit("reveal", {
     winner,
     explanation,
@@ -419,10 +450,18 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
 app.get("/health", (_, res) => res.json({ status: "ok", rooms: rooms.size }));
 app.get("/problems", (_, res) => res.json(PROBLEMS));
 
+// ── Question API ──────────────────────────────────────────────────────────────
+app.use("/api/questions", questionRoutes);
+
 /** Leaderboard — top 20 players by ELO */
 app.get("/leaderboard", async (_, res) => {
   try {
-    const { data, error } = await supabase
+    if (isMockMode) {
+      const list = Array.from(mockUsers.values()).map(u => ({ id: u.id, username: u.username, elo: u.elo, wins: u.wins, losses: u.losses })).sort((a,b) => b.elo - a.elo);
+      res.json(list);
+      return;
+    }
+    const { data, error } = await supabase!
       .from("profiles")
       .select("id, username, elo, wins, losses, avatar_url")
       .order("elo", { ascending: false })
@@ -437,7 +476,14 @@ app.get("/leaderboard", async (_, res) => {
 /** Single player profile */
 app.get("/profile/:userId", async (req, res) => {
   try {
-    const { data, error } = await supabase
+    if (isMockMode) {
+      const user = mockUsers.get(req.params.userId);
+      if (!user) { res.json({ elo: 1000, wins: 0, losses: 0 }); return; }
+      res.json({ id: user.id, username: user.username, elo: user.elo, wins: user.wins, losses: user.losses });
+      return;
+    }
+    const { data, error } = await supabase!
+      .from("profiles")
       .from("profiles")
       .select("id, username, elo, wins, losses")
       .eq("id", req.params.userId)
@@ -457,7 +503,11 @@ app.get("/matches/:userId", requireAuth, async (req: AuthenticatedRequest, res) 
       res.status(403).json({ error: "Cannot access another player's match history" });
       return;
     }
-    const { data, error } = await supabase
+    if (isMockMode) {
+      res.json([]);
+      return;
+    }
+    const { data, error } = await supabase!
       .from("matches")
       .select("id, status, problem_title, winner, player1_id, player2_id, player1_elo_delta, player2_elo_delta, ended_at, created_at")
       .or(`player1_id.eq.${userId},player2_id.eq.${userId}`)
@@ -473,8 +523,8 @@ app.get("/matches/:userId", requireAuth, async (req: AuthenticatedRequest, res) 
       if (m.player2_id) playerIds.add(m.player2_id);
     }
     const usernameMap: Record<string, string> = {};
-    if (playerIds.size > 0) {
-      const { data: profiles } = await supabase
+    if (playerIds.size > 0 && !isMockMode) {
+      const { data: profiles } = await supabase!
         .from("profiles")
         .select("id, username")
         .in("id", Array.from(playerIds));
@@ -685,9 +735,23 @@ app.post("/auth/register", async (req, res) => {
   try {
     const userId = crypto.randomUUID();
     const passwordHash = hashPassword(password);
-    
+
+    if (isMockMode) {
+      // Check existing mock users
+      for (const [, u] of mockUsers) {
+        if (u.username.toLowerCase() === username.toLowerCase()) {
+          res.status(409).json({ error: "Username already taken" });
+          return;
+        }
+      }
+      mockUsers.set(userId, { id: userId, username, password_hash: passwordHash, elo: 1000, wins: 0, losses: 0 });
+      const token = signSessionToken(userId, username);
+      res.status(201).json({ token, userId, username, elo: 1000 });
+      return;
+    }
+
     // Check if username already exists
-    const { data: existing } = await supabase.from("profiles").select("id").eq("username", username).maybeSingle();
+    const { data: existing } = await supabase!.from("profiles").select("id").eq("username", username).maybeSingle();
     if (existing) { res.status(409).json({ error: "Username already taken" }); return; }
 
     const { error } = await supabase.from("profiles").insert({
@@ -723,7 +787,24 @@ app.post("/auth/login", async (req, res) => {
   }
 
   try {
-    const { data, error } = await supabase
+    if (isMockMode) {
+      let foundUser: any = null;
+      for (const [, u] of mockUsers) {
+        if (u.username.toLowerCase() === username.toLowerCase()) {
+          foundUser = u;
+          break;
+        }
+      }
+      if (!foundUser || !verifyPassword(password, foundUser.password_hash)) {
+        res.status(401).json({ error: "Invalid username or password" });
+        return;
+      }
+      const token = signSessionToken(foundUser.id, foundUser.username);
+      res.json({ token, userId: foundUser.id, username: foundUser.username, elo: foundUser.elo });
+      return;
+    }
+
+    const { data, error } = await supabase!
       .from("profiles")
       .select("id, username, password_hash, elo")
       .eq("username", username)
