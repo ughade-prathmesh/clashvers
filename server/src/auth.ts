@@ -112,6 +112,15 @@ export function extractBearerToken(authHeader: string | undefined): string | nul
   return token.length > 0 ? token : null;
 }
 
+// Common passwords that should be rejected
+const COMMON_PASSWORDS = new Set([
+  "password", "12345678", "qwertyui", "123456789", "1234567890",
+  "password123", "qwerty123", "11111111", "22222222", "admin123",
+  "letmein123", "welcome123", "monkey123", "dragon123", "master123",
+  "login123", "abc123456", "1234567891", "iloveyou12", "shadow123",
+  "sunshine12", "football12", "princess12", "baseball12", "superman12",
+]);
+
 export function validateUsername(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
   if (typeof raw !== "string") return { ok: false, error: "Username is required" };
   const value = raw.trim();
@@ -124,10 +133,26 @@ export function validateUsername(raw: unknown): { ok: true; value: string } | { 
   return { ok: true, value };
 }
 
-export function validatePassword(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+export function validatePassword(
+  raw: unknown,
+  username?: string
+): { ok: true; value: string } | { ok: false; error: string } {
   if (typeof raw !== "string") return { ok: false, error: "Password is required" };
-  if (raw.length < 6 || raw.length > 128) {
-    return { ok: false, error: "Password must be 6 to 128 characters" };
+  if (raw.length < 8 || raw.length > 128) {
+    return { ok: false, error: "Password must be at least 8 characters (max 128)" };
   }
+
+  // Reject username-as-password (case-insensitive)
+  if (username) {
+    if (raw.toLowerCase() === username.toLowerCase()) {
+      return { ok: false, error: "Password cannot be the same as your username" };
+    }
+  }
+
+  // Reject common passwords (case-insensitive)
+  if (COMMON_PASSWORDS.has(raw.toLowerCase())) {
+    return { ok: false, error: "This password is too common. Please choose a stronger one." };
+  }
+
   return { ok: true, value: raw };
 }

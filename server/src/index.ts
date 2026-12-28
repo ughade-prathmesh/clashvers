@@ -173,6 +173,9 @@ const PROBLEMS = QUESTIONS.map((q) => ({
 
 const app = express();
 
+// Trust Render's proxy (forwarded headers contain real client IP)
+app.set("trust proxy", 1);
+
 // ── Helmet security headers ──
 app.use(helmet({
   contentSecurityPolicy: {
@@ -275,10 +278,19 @@ const io = new Server(httpServer, {
   },
 });
 
+// Helper to get real client IP from Socket.IO handshake (behind proxy)
+function getSocketIp(socket: Socket): string {
+  const forwarded = socket.handshake.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string') {
+    return forwarded.split(',')[0].trim();
+  }
+  return socket.handshake.address;
+}
+
 // Authenticate every Socket.IO connection via signed session token
 io.use((socket, next) => {
-  // Connection limit per IP
-  const ip = socket.handshake.address;
+  // Connection limit per IP - use helper to get real client IP
+  const ip = getSocketIp(socket);
   const count = trackConnection(ip, true);
   if (count > MAX_CONNECTIONS_PER_IP) {
     trackConnection(ip, false);
@@ -960,7 +972,7 @@ app.post("/api/nodes/:code/broadcast", requireAuth, async (req: AuthenticatedReq
 app.post("/auth/register", authLimiter, async (req, res) => {
   const uCheck = validateUsername(req.body?.username);
   if (!uCheck.ok) { res.status(400).json({ error: uCheck.error }); return; }
-  const pCheck = validatePassword(req.body?.password);
+  const pCheck = validatePassword(req.body?.password, uCheck.value);
   if (!pCheck.ok) { res.status(400).json({ error: pCheck.error }); return; }
 
   const username = uCheck.value;
@@ -1032,7 +1044,7 @@ app.post("/auth/login", authLimiter, async (req, res) => {
       }
       if (!foundUser || !verifyPassword(password, foundUser.password_hash)) {
         await logAction("login_failed", null, req as Request, { username });
-        res.status(401).json({ error: "Invalid username or password" });
+        res.status(401).json({ error: "Incorrect username or password" });
         return;
       }
       await logAction("login_success", foundUser.id, req as Request, { username });
@@ -1049,14 +1061,14 @@ app.post("/auth/login", authLimiter, async (req, res) => {
 
     if (error || !data) {
       await logAction("login_failed", null, req as Request, { username });
-      res.status(401).json({ error: "Invalid username or password" });
+      res.status(401).json({ error: "Incorrect username or password" });
       return;
     }
 
     const user = data as { id: string; username: string; password_hash: string; elo: number };
     if (!verifyPassword(password, user.password_hash)) {
       await logAction("login_failed", null, req as Request, { username });
-      res.status(401).json({ error: "Invalid username or password" });
+      res.status(401).json({ error: "Incorrect username or password" });
       return;
     }
 

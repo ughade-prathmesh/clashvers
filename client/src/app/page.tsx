@@ -4,7 +4,9 @@ import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { API_URL, getStoredSession, saveSession, clearSession, getAuthHeaders } from '@/lib/auth';
 import { useSocket } from '@/hooks/useSocket';
-import { Sword, BarChart2, Trophy, User, LogOut, X } from 'lucide-react';
+import { Sword, BarChart2, Trophy, User, LogOut, X, Eye, EyeOff } from 'lucide-react';
+
+const COMMON_PASSWORDS = ["password", "12345678", "qwertyui", "123456789", "1234567890", "password123", "qwerty123", "11111111", "admin123", "letmein123", "welcome123", "monkey123", "dragon123", "master123"];
 
 export default function HomePage() {
   return (
@@ -19,6 +21,8 @@ function HomePageContent() {
   const searchParams = useSearchParams();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [userId, setUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,12 +124,34 @@ function HomePageContent() {
     } catch { }
   }
 
+// Password validation (client-side, mirrors backend rules)
+  function getPasswordError(pw: string, uname: string): string {
+    if (pw.length < 8) return "Use at least 8 characters";
+    if (pw.length > 128) return "Password cannot exceed 128 characters";
+    if (uname && pw.toLowerCase() === uname.toLowerCase()) return "Password cannot be the same as your username";
+    if (COMMON_PASSWORDS.includes(pw.toLowerCase())) return "This password is too common. Choose a stronger one.";
+    return "";
+  }
+
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+
+    // Clear old errors when editing
+    const pwdErr = getPasswordError(password, username.trim());
+    setPasswordError(authMode === 'register' ? pwdErr : '');
+
     if (!username.trim() || !password.trim()) {
       setError('Username and Password are required');
       return;
+    }
+
+    if (authMode === 'register') {
+      if (pwdErr) {
+        setError(pwdErr);
+        setLoading(false);
+        return;
+      }
     }
 
     setLoading(true);
@@ -345,7 +371,7 @@ function HomePageContent() {
                     type="text"
                     placeholder="Enter your username"
                     value={username}
-                    onChange={e => setUsername(e.target.value)}
+                    onChange={e => { setUsername(e.target.value); setError(''); if (authMode === 'register') setPasswordError(getPasswordError(password, e.target.value)); }}
                     className="w-full px-5 py-4 rounded-xl text-white outline-none text-base transition-all"
                     style={{
                       background: 'rgba(255,255,255,0.04)',
@@ -358,20 +384,36 @@ function HomePageContent() {
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <label className="text-xs uppercase tracking-widest font-bold" style={{ color: 'var(--text-muted)' }}>Password</label>
-                  <input
-                    type="password"
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    className="w-full px-5 py-4 rounded-xl text-white outline-none text-base transition-all"
-                    style={{
-                      background: 'rgba(255,255,255,0.04)',
-                      border: '1px solid rgba(255,0,60,0.2)',
-                      fontFamily: 'JetBrains Mono, monospace',
-                    }}
-                    onFocus={e => e.target.style.borderColor = 'rgba(255,0,60,0.6)'}
-                    onBlur={e => e.target.style.borderColor = 'rgba(255,0,60,0.2)'}
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={e => { setPassword(e.target.value); setError(''); if (authMode === 'register') setPasswordError(getPasswordError(e.target.value, username.trim())); }}
+                      className="w-full px-5 py-4 rounded-xl text-white outline-none text-base transition-all pr-14"
+                      style={{
+                        background: 'rgba(255,255,255,0.04)',
+                        border: '1px solid rgba(255,0,60,0.2)',
+                        fontFamily: 'JetBrains Mono, monospace',
+                      }}
+                      onFocus={e => e.target.style.borderColor = 'rgba(255,0,60,0.6)'}
+                      onBlur={e => e.target.style.borderColor = 'rgba(255,0,60,0.2)'}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
+                  </div>
+                  {authMode === 'register' && password && (
+                    <p className={`text-xs ${passwordError ? 'text-red-400' : 'text-green-400'}`}>
+                      {passwordError || "✓ Password looks good"}
+                    </p>
+                  )}
                 </div>
 
                 {error && (
