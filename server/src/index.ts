@@ -55,7 +55,7 @@ const supabase = isMockMode ? (mockSupabase as any) : createClient(supabaseUrl a
 });
 
 // In-memory mock store for local testing
-const mockUsers = new Map<string, { id: string; username: string; password_hash: string; elo: number; wins: number; losses: number }>();
+const mockUsers = new Map<string, { id: string; username: string; password_hash: string; elo: number; wins: number; losses: number; created_at?: string }>();
 
 interface AuthenticatedRequest extends Request {
   auth?: { userId: string; username: string };
@@ -330,18 +330,16 @@ function getRandomProblem() {
   return PROBLEMS[Math.floor(Math.random() * PROBLEMS.length)];
 }
 
-/** Fetch player ELO from Supabase profiles. Does NOT auto-create anymore. */
+/** Fetch player ELO from Supabase profiles. Uses service_role key context for RLS bypass. */
 async function fetchPlayerElo(userId: string): Promise<number> {
   try {
     if (isMockMode) {
       const user = mockUsers.get(userId);
       return user?.elo ?? 1000;
     }
-    const { data, error } = await supabase!
-      .from("profiles")
-      .select("elo")
-      .eq("id", userId)
-      .single();
+    // Use the service-role-key supabase client (bypasses RLS) — the server process
+    // initializes supabase with the service key if available, otherwise falls back.
+    const { data, error } = await supabase!.from("profiles").select("elo").eq("id", userId).single();
     if (error || !data) return 1000;
     return (data as any).elo ?? 1000;
   } catch (err) {
@@ -352,6 +350,7 @@ async function fetchPlayerElo(userId: string): Promise<number> {
 
 /**
  * Call the Supabase update_elo_and_stats RPC and return the ELO deltas.
+ * Also logs to rating_history table.
  * For draws, p_winner_id / p_loser_id are still required by the function —
  * we pass p1 as "winner" and p2 as "loser" and set p_is_draw = true.
  */
@@ -370,6 +369,13 @@ async function callEloUpdate(
       if (loser) { loser.elo = Math.max(0, loser.elo - 20); loser.losses += 1; }
       return { winnerDelta: 20, loserDelta: -20 };
     }
+
+    // Fetch player ELOs BEFORE updating (they're needed for delta calculation)
+    const { data: p1Before } = await supabase.from("profiles").select("elo").eq("id", winnerId).single();
+    const { data: p2Before } = await supabase.from("profiles").select("elo").eq("id", loserId).single();
+    const oldWinnerElo = (p1Before as any)?.elo ?? 1000;
+    const oldLoserElo = (p2Before as any)?.elo ?? 1000;
+
     console.log(`[callEloUpdate] calling RPC with matchId=${matchId} winnerId=${winnerId} loserId=${loserId} isDraw=${isDraw}`);
     const { error } = await supabase.rpc("update_elo_and_stats", {
       p_winner_id: winnerId,
@@ -381,26 +387,25 @@ async function callEloUpdate(
       console.error("[elo-rpc-error]", error.message, error.details, error.hint);
       return { winnerDelta: 0, loserDelta: 0 };
     }
-    console.log("[callEloUpdate] RPC returned successfully, fetching deltas from match row...");
-    // Fetch stamped deltas from the match row
-    const { data: match, error: fetchErr } = await supabase
-      .from("matches")
-      .select("player1_elo_delta, player2_elo_delta, player1_id, player2_id")
-      .eq("id", matchId)
-      .single();
-    if (fetchErr) {
-      console.error("[callEloUpdate] fetch match deltas error:", fetchErr.message);
-      return { winnerDelta: 0, loserDelta: 0 };
-    }
-    if (!match) {
-      console.error("[callEloUpdate] no match row found for id:", matchId);
-      return { winnerDelta: 0, loserDelta: 0 };
-    }
-    const m = match as any;
-    console.log(`[callEloUpdate] match row: p1_delta=${m.player1_elo_delta} p2_delta=${m.player2_elo_delta} p1_id=${m.player1_id} p2_id=${m.player2_id}`);
-    const winnerDelta = m.player1_id === winnerId ? m.player1_elo_delta : m.player2_elo_delta;
-    const loserDelta  = m.player1_id === loserId  ? m.player1_elo_delta : m.player2_elo_delta;
-    return { winnerDelta: winnerDelta ?? 0, loserDelta: loserDelta ?? 0 };
+
+    // Fetch updated ELOs after RPC
+    const { data: p1After, error: e1 } = await supabase.from("profiles").select("elo").eq("id", winnerId).single();
+    const { data: p2After, error: e2 } = await supabase.from("profiles").select("elo").eq("id", loserId).single();
+
+    const newWinnerElo = (p1After as any)?.elo ?? oldWinnerElo;
+    const newLoserElo = (p2After as any)?.elo ?? oldLoserElo;
+
+    // Store rating history
+    const deltaW = newWinnerElo - oldWinnerElo;
+    const deltaL = newLoserElo - oldLoserElo;
+
+    await supabase.from("rating_history").insert([
+      { match_id: matchId, player_id: winnerId, old_elo: oldWinnerElo, new_elo: newWinnerElo, delta: deltaW },
+      { match_id: matchId, player_id: loserId, old_elo: oldLoserElo, new_elo: newLoserElo, delta: deltaL },
+    ]);
+
+    console.log("[callEloUpdate] ✓ ELO updated, deltas:", { winnerDelta: deltaW, loserDelta: deltaL });
+    return { winnerDelta: deltaW, loserDelta: deltaL };
   } catch (err) {
     console.error("[elo-update-error]", err);
     return { winnerDelta: 0, loserDelta: 0 };
@@ -586,16 +591,48 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
   );
 
   console.log(`[evaluate] players in room ${room.roomId}:`, Array.from(room.players.keys()));
+
+  // Fetch updated ELOs for live broadcast
+  let p1Elo = p1.elo, p2Elo = p2.elo;
+  if (!isMockMode) {
+    try {
+      const { data: up1 } = await supabase.from("profiles").select("elo").eq("id", p1.userId).single();
+      const { data: up2 } = await supabase.from("profiles").select("elo").eq("id", p2.userId).single();
+      p1Elo = (up1 as any)?.elo ?? p1Elo;
+      p2Elo = (up2 as any)?.elo ?? p2Elo;
+    } catch {}
+  }
+
   io.to(room.roomId).emit("reveal", {
     winner,
     explanation,
     evaluations,
     eloDeltas,
     players: [
-      { userId: p1.userId, username: p1.username, code: p1.code, language: p1.language, elo: p1.elo },
-      { userId: p2.userId, username: p2.username, code: p2.code, language: p2.language, elo: p2.elo },
+      { userId: p1.userId, username: p1.username, code: p1.code, language: p1.language, elo: p1Elo },
+      { userId: p2.userId, username: p2.username, code: p2.code, language: p2.language, elo: p2Elo },
     ],
   });
+
+  // Broadcast live leaderboard update to all connected clients
+  if (!isMockMode) {
+    try {
+      const { data: leaderboard } = await supabase
+        .from("profiles")
+        .select("id, username, elo, wins, losses, avatar_url")
+        .order("elo", { ascending: false })
+        .limit(50);
+      io.emit("leaderboard_updated", { players: leaderboard ?? [] });
+    } catch (err) {
+      console.error("[leaderboard-broadcast-error]", err);
+    }
+  } else {
+    // Mock mode: generate from mockUsers
+    const mockLB = Array.from(mockUsers.values()).map(u => ({
+      id: u.id, username: u.username, elo: u.elo, wins: u.wins, losses: u.losses, avatar_url: null
+    })).sort((a, b) => b.elo - a.elo);
+    io.emit("leaderboard_updated", { players: mockLB });
+  }
 
   // Clean up user-to-room mappings after match completes
   for (const userId of [p1.userId, p2.userId]) {
@@ -613,23 +650,61 @@ app.get("/problems", (_, res) => res.json(PROBLEMS));
 // ── Question API ──────────────────────────────────────────────────────────────
 app.use("/api/questions", questionRoutes);
 
-/** Leaderboard — top 20 players by ELO */
+/** Leaderboard — top 50 players by ELO */
 app.get("/leaderboard", async (_, res) => {
   try {
     if (isMockMode) {
-      const list = Array.from(mockUsers.values()).map(u => ({ id: u.id, username: u.username, elo: u.elo, wins: u.wins, losses: u.losses })).sort((a,b) => b.elo - a.elo);
+      const list = Array.from(mockUsers.values())
+        .map(u => ({ id: u.id, username: u.username, elo: u.elo, wins: u.wins, losses: u.losses, created_at: u.created_at }))
+        .sort((a, b) => b.elo - a.elo || b.wins - a.wins || new Date(a.created_at ?? 0).getTime() - new Date(b.created_at ?? 0).getTime())
+        .slice(0, 50);
       res.json(list);
       return;
     }
+    // Sort and limit in the database: ELO desc, wins desc, created_at asc (oldest first for ties)
     const { data, error } = await supabase!
       .from("profiles")
-      .select("id, username, elo, wins, losses, avatar_url")
+      .select("id, username, elo, wins, losses, avatar_url, created_at")
       .order("elo", { ascending: false })
-      .limit(20);
+      .order("wins", { ascending: false })
+      .order("created_at", { ascending: true })
+      .limit(50);
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json(data ?? []);
   } catch {
     res.status(500).json({ error: "Leaderboard unavailable" });
+  }
+});
+
+/** Single player rank position (for users outside top 50) */
+app.get("/rank/:userId", async (req, res) => {
+  try {
+    if (isMockMode) {
+      const users = Array.from(mockUsers.values())
+        .sort((a, b) => b.elo - a.elo || b.wins - a.wins || new Date(a.created_at ?? 0).getTime() - new Date(b.created_at ?? 0).getTime());
+      const idx = users.findIndex(u => u.id === req.params.userId);
+      if (idx === -1) { res.json({ rank: null, elo: null }); return; }
+      res.json({ rank: idx + 1, elo: users[idx].elo, username: users[idx].username });
+      return;
+    }
+    const { data, error } = await supabase!
+      .rpc('player_rank', { p_user_id: req.params.userId });
+    if (error || !data) {
+      // Fallback: compute rank from profiles if RPC doesn't exist
+      const { data: all } = await supabase!
+        .from("profiles")
+        .select("id, username, elo, wins, losses, created_at")
+        .order("elo", { ascending: false })
+        .order("wins", { ascending: false })
+        .order("created_at", { ascending: true });
+      if (error || !all) { res.json({ rank: null, elo: null }); return; }
+      const idx = (all as any[]).findIndex(u => u.id === req.params.userId);
+      res.json({ rank: idx === -1 ? null : idx + 1, elo: idx === -1 ? null : (all as any[])[idx].elo });
+      return;
+    }
+    res.json(data);
+  } catch {
+    res.json({ rank: null, elo: null });
   }
 });
 
@@ -638,20 +713,19 @@ app.get("/profile/:userId", async (req, res) => {
   try {
     if (isMockMode) {
       const user = mockUsers.get(req.params.userId);
-      if (!user) { res.json({ elo: 1000, wins: 0, losses: 0 }); return; }
+      if (!user) { res.json({ elo: null, wins: null, losses: null }); return; }
       res.json({ id: user.id, username: user.username, elo: user.elo, wins: user.wins, losses: user.losses });
       return;
     }
     const { data, error } = await supabase!
       .from("profiles")
-      .from("profiles")
       .select("id, username, elo, wins, losses")
       .eq("id", req.params.userId)
       .single();
-    if (error || !data) { res.json({ elo: 1000, wins: 0, losses: 0 }); return; }
+    if (error || !data) { res.json({ elo: null, wins: null, losses: null }); return; }
     res.json(data);
   } catch {
-    res.json({ elo: 1000, wins: 0, losses: 0 });
+    res.json({ elo: null, wins: null, losses: null });
   }
 });
 
@@ -995,6 +1069,46 @@ app.post("/auth/login", authLimiter, async (req, res) => {
   }
 });
 
+/** Cancel/leave a waiting room (called when user cancels matchmaking or navigates away) */
+app.post("/room/leave", matchmakingLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+  const userId = req.auth!.userId;
+
+  const roomId = userToRoom.get(userId);
+  if (!roomId) {
+    res.json({ success: true, message: "No active room found" });
+    return;
+  }
+
+  const room = rooms.get(roomId);
+  if (!room || room.status !== "waiting") {
+    res.json({ success: true, message: "Room already active or completed" });
+    return;
+  }
+
+  // Clean up mappings
+  socketToRoom.forEach((sid, sidKey) => {
+    if (socketToUser.get(sidKey) === userId) {
+      socketToRoom.delete(sidKey);
+      socketToUser.delete(sidKey);
+    }
+  });
+  userToRoom.delete(userId);
+
+  // Cancel the match record in database if pending
+  if (!isMockMode) {
+    try {
+      await supabase.from("matches").update({ status: "cancelled" }).eq("id", roomId);
+    } catch (err) {
+      console.error("[room-leave-db-error]", err);
+    }
+  }
+
+  rooms.delete(roomId);
+  console.log(`[matchmaking] ${req.auth!.username} cancelled room ${roomId}`);
+
+  res.json({ success: true, message: "Left matchmaking queue" });
+});
+
 app.post("/room/create", matchmakingLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
   const { userId, username } = req.auth!;
 
@@ -1014,19 +1128,18 @@ app.post("/room/create", matchmakingLimiter, requireAuth, async (req: Authentica
   const playerElo = await fetchPlayerElo(userId);
   console.log(`[matchmaking] ${username} ELO=${playerElo} searching for room…`);
 
-  // Find a compatible waiting room within ELO range
+  // Find ANY waiting room (not ELO-based, first-come-first-served)
   for (const [, room] of rooms) {
     if (
       room.status === "waiting" &&
       room.creatorId !== userId &&
-      room.players.size < 2 &&
-      Math.abs(playerElo - room.creatorElo) <= room.eloRange
+      room.players.size < 2
     ) {
-      // Per-user: don't let user join two matches
-      if (userToRoom.has(room.creatorId)) {
-        continue; // skip rooms where creator already has an active match elsewhere
+      // Per-user: don't let user join two matches (only skip if creator has a DIFFERENT active match)
+      if (userToRoom.has(room.creatorId) && userToRoom.get(room.creatorId) !== room.roomId) {
+        continue;
       }
-      console.log(`[matchmaking] ${username} (${playerElo}) joined room created by ELO ${room.creatorElo} (range ±${room.eloRange})`);
+      console.log(`[matchmaking] ${username} joined room created by ${room.creatorId}`);
       res.json({ roomId: room.roomId, joined: true, playerElo });
       return;
     }
@@ -1060,19 +1173,9 @@ app.post("/room/create", matchmakingLimiter, requireAuth, async (req: Authentica
     finishRequestedBy: null,
   };
 
-  // Expand ELO range every 15 seconds to avoid infinite queuing
-  newRoom.eloExpandTimer = setInterval(() => {
-    if (newRoom.status !== "waiting") {
-      clearInterval(newRoom.eloExpandTimer);
-      return;
-    }
-    newRoom.eloRange = Math.min(newRoom.eloRange + ELO_EXPAND_STEP, ELO_MAX_RANGE);
-    console.log(`[matchmaking] Room ${matchId} ELO range expanded → ±${newRoom.eloRange}`);
-  }, ELO_EXPAND_INTERVAL);
-
   rooms.set(matchId, newRoom);
   userToRoom.set(userId, matchId);
-  console.log(`[matchmaking] ${username} (${playerElo}) created room ${matchId} (range ±${ELO_START_RANGE})`);
+  console.log(`[matchmaking] ${username} created room ${matchId}`);
   res.json({ roomId: matchId, joined: false, playerElo });
 });
 
