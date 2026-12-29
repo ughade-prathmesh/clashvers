@@ -81,7 +81,20 @@ export function useSocket() {
     });
 
     socket.on('room_joined', (p: RoomJoinedPayload) => {
-      update({ status: p.status === 'active' ? 'active' : 'waiting', roomId: p.roomId, matchId: p.matchId, problem: p.problem, players: p.players, errorMessage: null });
+      // If rejoining an active match, include the matchStartedAt
+      const newState: Partial<GameState> = {
+        status: p.status === 'active' ? 'active' : 'waiting',
+        roomId: p.roomId,
+        matchId: p.matchId,
+        problem: p.problem,
+        players: p.players,
+        errorMessage: null,
+      };
+      if (p.status === 'active' && p.matchStartedAt) {
+        newState.matchStartedAt = p.matchStartedAt;
+        newState.matchDuration = p.matchDuration ?? 15 * 60 * 1000;
+      }
+      update(newState);
     });
 
     socket.on('waiting_for_opponent', () => update({ status: 'waiting' }));
@@ -148,7 +161,7 @@ export function useSocket() {
     return () => { socket.disconnect(); socketRef.current = null; };
   }, [update]);
 
-  const joinRoom = useCallback((roomId: string, userId: string, username: string, language = 'javascript') => {
+  const joinRoom = useCallback((roomId: string, userId: string, username: string, language = 'python') => {
     if (!socketRef.current?.connected) return;
     update({ myUserId: userId, myUsername: username });
     socketRef.current.emit('join_room', { roomId, language });

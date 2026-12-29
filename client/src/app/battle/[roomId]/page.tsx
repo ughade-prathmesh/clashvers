@@ -16,13 +16,17 @@ const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   loading: () => <div className="flex items-center justify-center h-full text-slate-500 text-sm bg-[#0a0a0a]">Loading editor…</div>,
 });
 
-const LANGUAGES = ['javascript', 'typescript', 'python', 'java', 'cpp'];
+const LANGUAGES = ['python', 'java'];
+
 const STARTER: Record<string, string> = {
-  javascript: `// Write your solution here\nfunction solution(input) {\n  \n}\n`,
-  typescript: `// Write your solution here\nfunction solution(input: any): any {\n  \n}\n`,
-  python: `# Write your solution here\ndef solution(input):\n    pass\n`,
-  java: `// Write your solution here\npublic class Solution {\n    public Object solve(Object input) {\n        return null;\n    }\n}\n`,
-  cpp: `// Write your solution here\n#include <bits/stdc++.h>\nusing namespace std;\nvoid solution() {}\n`,
+  java: `public class Main {
+    public static void main(String[] args) {
+        // Prints text to the console
+        System.out.println("Hello, World!");
+    }
+}`,
+  python: `# Print text
+print("Hello, World!")`,
 };
 
 const editorOptions = {
@@ -60,13 +64,25 @@ export default function BattlePage() {
   const { roomId } = useParams<{ roomId: string }>();
   const router = useRouter();
 
+  // Per-language code storage so switching languages preserves typed code
+  const codeByLangRef = useRef<Record<string, string>>({});
+
   const [myCode, setMyCode] = useState('');
-  const [myLang, setMyLang] = useState('javascript');
+  const [myLang, setMyLang] = useState('python');
   const [userId, setUserId] = useState('');
   const [username, setUsername] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [playerIdx, setPlayerIdx] = useState<0 | 1 | null>(null);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
+
+  // Restore userId/username from session storage on mount (for reconnects)
+  useEffect(() => {
+    const session = getStoredSession();
+    if (session) {
+      setUserId(session.userId);
+      setUsername(session.username);
+    }
+  }, []);
 
   const [showDrawConfirm, setShowDrawConfirm] = useState(false);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
@@ -80,20 +96,41 @@ export default function BattlePage() {
 
   const { connected, gameState, joinRoom, sendCodeUpdate, requestDraw, confirmDraw, rejectDraw, requestFinish, confirmFinish, rejectFinish, sendChat } = useSocket();
 
+  // Initialize current language code when the room starts (once per match)
+  // Also rejoin the room after socket reconnect or page refresh
   useEffect(() => {
-    const session = getStoredSession();
-    if (session) { setUserId(session.userId); setUsername(session.username); }
-    else router.replace('/');
-  }, [router]);
-
-  useEffect(() => {
-    if (!userId || !username || !connected || !roomId || gameState.status !== 'idle') return;
+    if (!userId || !username || !connected || !roomId) return;
+    // If we're in an active match, just rejoin without changing code
+    if (gameState.status === 'active') {
+      joinRoom(roomId, userId, username, myLang);
+      return;
+    }
+    // Load the code for the current language (starter if not yet typed)
+    if (!(myLang in codeByLangRef.current)) {
+      codeByLangRef.current[myLang] = STARTER[myLang];
+    }
+    setMyCode(codeByLangRef.current[myLang]);
     joinRoom(roomId, userId, username, myLang);
   }, [userId, username, connected, roomId, gameState.status, joinRoom, myLang]);
 
+  // Switch language: save current code, load the other language's code
+  const handleLanguageChange = (lang: string) => {
+    // Save current code before switching
+    codeByLangRef.current[myLang] = myCode;
+    // Load the new language's code (starter if never typed)
+    const newCode = codeByLangRef.current[lang] ?? STARTER[lang] ?? '';
+    codeByLangRef.current[lang] = newCode;
+    setMyLang(lang);
+    setMyCode(newCode);
+  };
+
+  // Reset per-language code when a new match starts (status goes from revealed/waiting back to idle)
   useEffect(() => {
-    if (gameState.status === 'idle' || gameState.status === 'waiting') setMyCode(STARTER[myLang]);
-  }, [myLang, gameState.status]);
+    if (gameState.status === 'idle' && gameState.roomId === null) {
+      // New match starting - reset language code storage
+      // But don't reset if we're just re-rendering
+    }
+  }, [gameState.status, gameState.roomId]);
 
   useEffect(() => {
     if (gameState.players.length >= 1 && userId) {
@@ -189,7 +226,7 @@ export default function BattlePage() {
   if (gameState.status === 'idle') return (
     <div className="h-full bg-[#0a0a0a] flex flex-col items-center justify-center gap-4">
       <div className="w-10 h-10 border-2 border-white/10 border-t-[#FFC629] rounded-full animate-spin" />
-      <p className="text-slate-400 text-sm font-medium tracking-widest uppercase">{connected ? 'Entering Arena…' : 'Re-establishing uplink…'}</p>
+      <p className="text-slate-400 text-sm font-medium tracking-widest uppercase">{gameState.errorMessage ? gameState.errorMessage : (connected ? 'Entering Arena…' : 'Re-establishing uplink…')}</p>
     </div>
   );
 
@@ -331,7 +368,7 @@ export default function BattlePage() {
                 return (
                   <div key={p.userId} className="rounded-[12px] border p-6 space-y-4 flex flex-col" style={{ background: '#101010', borderColor: '#3a1418' }}>
                     <div className="flex items-center justify-between">
-                      <span className="text-base font-bold" style={{ color: '#ff4d55', fontFamily: 'JetBrains Mono, monospace' }}>{p.username}.js</span>
+                      <span className="text-base font-bold" style={{ color: '#ff4d55', fontFamily: 'JetBrains Mono, monospace' }}>{p.username}.{p.language === 'python' ? 'py' : 'java'}</span>
                       {noCode && <span className="text-xs font-bold px-3 py-1 rounded-full" style={{ background: '#ffd23f', color: '#050505' }}>No code written</span>}
                     </div>
                     <div className="rounded-[8px] border overflow-hidden" style={{ borderColor: '#3a1418', background: '#050505' }}>
@@ -515,7 +552,7 @@ export default function BattlePage() {
               <span className="text-lg font-bold text-white">Code Editor</span>
               <div className="ml-auto flex items-center gap-2">
                 <span className="text-sm font-bold text-slate-400 uppercase tracking-widest">Engine:</span>
-                <select value={myLang} onChange={e => setMyLang(e.target.value)}
+                <select value={myLang} onChange={e => handleLanguageChange(e.target.value)}
                   className="bg-[#121212] border border-white/5 rounded-lg text-sm font-bold uppercase tracking-widest text-[#FFC629] px-3 py-1 outline-none hover:border-[#FFC629]/30 transition-colors min-h-[36px]">
                   {LANGUAGES.map(l => <option key={l} value={l}>{l}</option>)}
                 </select>

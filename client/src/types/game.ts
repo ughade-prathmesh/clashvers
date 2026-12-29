@@ -26,6 +26,8 @@ export interface RoomJoinedPayload {
   problem: Problem;
   status: 'waiting' | 'active' | 'completed';
   players: Player[];
+  matchStartedAt?: number;
+  matchDuration?: number;
 }
 
 export interface MatchStartPayload {
@@ -40,7 +42,7 @@ export interface OpponentCodeLengthPayload {
 }
 
 export interface RevealPayload {
-  winner: 'player1' | 'player2' | 'draw';
+  winner?: 'player1' | 'player2' | 'draw';
   explanation: string;
   evaluations?: {
     [userId: string]: { feedback: string; improvements: string };

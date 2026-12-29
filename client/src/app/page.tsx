@@ -32,8 +32,11 @@ function HomePageContent() {
   const [checked, setChecked] = useState(false);
   const [cancelled, setCancelled] = useState(false);
 
-  // Use socket for real-time ELO updates after matches
-  const { connected, gameState } = useSocket();
+  // Pending room info for matchmaking when socket isn't connected yet
+  const [pendingRoom, setPendingRoom] = useState<{ roomId: string; username: string } | null>(null);
+
+  // Use socket for real-time ELO updates and matchmaking
+  const { connected, gameState, joinRoom } = useSocket();
 
   const loginParam = searchParams.get('login');
 
@@ -47,6 +50,15 @@ function HomePageContent() {
     setChecked(true);
     setLoading(false);
   }, []);
+
+  // Join pending room when socket becomes connected
+  useEffect(() => {
+    if (connected && pendingRoom && joinRoom && userId) {
+      console.log('[matchmaking] Socket connected, joining pending room:', pendingRoom.roomId);
+      joinRoom(pendingRoom.roomId, userId, pendingRoom.username);
+      setPendingRoom(null); // Clear pending room after join attempt
+    }
+  }, [connected, pendingRoom, joinRoom, userId]);
 
   // Refresh ELO after match completes (detected via gameState status change)
   useEffect(() => {
@@ -214,6 +226,14 @@ function HomePageContent() {
       const data = await res.json();
       if (data.roomId) {
         console.log('[matchmaking] Room created/joined:', data.roomId, data.joined ? 'joined existing' : 'created new');
+        // Join the room via Socket.IO so match_start event can fire
+        if (connected && joinRoom) {
+          joinRoom(data.roomId, userId!, username || 'Player');
+          console.log('[matchmaking] Socket.IO join_room emitted for', data.roomId);
+        } else {
+          console.log('[matchmaking] Socket not connected, storing pending room');
+          setPendingRoom({ roomId: data.roomId, username: username || 'Player' });
+        }
         // Stay on lobby page showing waiting screen; socket will navigate to battle on match_start
       } else if (data.error) {
         setError(data.error);
@@ -242,6 +262,7 @@ function HomePageContent() {
       // Server disconnected — still return to lobby
       console.error('[matchmaking] Cancel error (server may be down):', err);
     }
+    setPendingRoom(null); // Clear pending room on cancel
     router.push('/');
   }
 
@@ -264,11 +285,11 @@ function HomePageContent() {
   }
 
   return (
-    <div className="min-h-full flex flex-col relative overflow-x-hidden bg-[#050000]">
+    <div className="min-h-screen flex flex-col relative overflow-x-hidden bg-[#050000]">
       {/* Full-screen background image */}
       <div
-        className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-        style={{ backgroundImage: "url('/login-bg.png')" }}
+        className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
+        style={{ backgroundImage: "url('/Background.png')" }}
       />
       {/* Dark tint overlay */}
       <div className="absolute inset-0 pointer-events-none" style={{ background: 'rgba(3,0,0,0.68)' }} />

@@ -526,30 +526,47 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
   io.to(room.roomId).emit("ai_evaluating");
   await new Promise((res) => setTimeout(res, 2500));
 
-  let winner: "player1" | "player2" | "draw";
+  let winner: "player1" | "player2" | "draw" = "draw"; // Default, will be overwritten
   let explanation = "";
   let evaluations = {};
+  let eloDeltas: Record<string, number> = {};
+  let isNotEvaluated = false;
 
   if (forcedWinner) {
     winner = forcedWinner;
     explanation = "Match ended early via mutual agreement or connection forfeit.";
-  } else if (process.env.GEMINI_API_KEY) {
-    const aiResult = await callGeminiEvaluation(room.problem.description, p1.code, p2.code);
-    winner = aiResult.winner;
-    explanation = aiResult.overall_verdict;
-    if (aiResult.p1_evaluation && aiResult.p2_evaluation) {
-      evaluations = { [p1.userId]: aiResult.p1_evaluation, [p2.userId]: aiResult.p2_evaluation };
-    }
-    console.log(`[ai-judge] Gemini judged: ${winner}`);
   } else {
-    const s1 = scoreCode(p1.code);
-    const s2 = scoreCode(p2.code);
-    if (s1 === 0 && s2 === 0) winner = "draw";
-    else if (s1 > s2 * 1.15) winner = "player1";
-    else if (s2 > s1 * 1.15) winner = "player2";
-    else winner = "draw";
-    explanation = `Evaluation fallback used (No GEMINI_API_KEY). Player 1 Score: ${s1}, Player 2 Score: ${s2}.`;
-    console.log(`[ai-judge] p1_score=${s1} p2_score=${s2} winner=${winner}`);
+    let aiResult: any;
+    let attempts = 0;
+    const maxAttempts = 2; // Initial attempt + 1 retry
+    const timeoutMs = 30000;
+
+    while (attempts < maxAttempts) {
+      attempts++;
+      try {
+        console.log(`[ai-judge] Attempt ${attempts}/${maxAttempts} for room ${room.roomId}`);
+        aiResult = await Promise.race([
+          callGeminiEvaluation(room.problem.description, p1.code, p2.code),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Gemini evaluation timeout")), timeoutMs)),
+        ]);
+        winner = aiResult.winner;
+        explanation = aiResult.overall_verdict;
+        if (aiResult.p1_evaluation && aiResult.p2_evaluation) {
+          evaluations = { [p1.userId]: aiResult.p1_evaluation, [p2.userId]: aiResult.p2_evaluation };
+        }
+        console.log(`[ai-judge] Gemini judged after ${attempts} attempt(s): ${winner}`);
+        break; // Success, exit retry loop
+      } catch (err) {
+        const errorMsg = err instanceof Error ? err.message : 'Gemini error';
+        console.error(`[ai-judge] Attempt ${attempts} failed: ${errorMsg}`);
+        if (attempts >= maxAttempts) {
+          console.error(`[ai-judge] All ${maxAttempts} attempts failed - marking as not evaluated`);
+          winner = "draw"; // Use draw to indicate unevaluated (0 ELO change)
+          explanation = "Match result not evaluated — AI timeout or error after multiple attempts.";
+          isNotEvaluated = true;
+        }
+      }
+    }
   }
 
   console.log(`[evaluate] matchId=${room.matchId} winner=${winner}`);
@@ -564,23 +581,27 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
   }
 
   // ── ELO Update ─────────────────────────────────────────────────────────
-  const eloDeltas: Record<string, number> = {};
-  try {
-    const isDraw = winner === "draw";
-    const winnerId = isDraw ? p1.userId : (winner === "player1" ? p1.userId : p2.userId);
-    const loserId  = isDraw ? p2.userId : (winner === "player1" ? p2.userId : p1.userId);
-    console.log(`[elo] calling RPC: matchId=${room.matchId} winnerId=${winnerId} loserId=${loserId} isDraw=${isDraw}`);
+  // Skip ELO update if match was not evaluated (isNotEvaluated means winner is "draw" with 0 deltas)
+  if (!isNotEvaluated) {
+    try {
+      const isDraw = winner === "draw";
+      const winnerId = isDraw ? p1.userId : (winner === "player1" ? p1.userId : p2.userId);
+      const loserId  = isDraw ? p2.userId : (winner === "player1" ? p2.userId : p1.userId);
+      console.log(`[elo] calling RPC: matchId=${room.matchId} winnerId=${winnerId} loserId=${loserId} isDraw=${isDraw}`);
 
-    const { winnerDelta, loserDelta } = await callEloUpdate(room.matchId, winnerId, loserId, isDraw);
-    eloDeltas[winnerId] = winnerDelta;
-    eloDeltas[loserId]  = loserDelta;
-    console.log(`[elo] result → ${p1.username}: ${eloDeltas[p1.userId] >= 0 ? "+" : ""}${eloDeltas[p1.userId]}  |  ${p2.username}: ${eloDeltas[p2.userId] >= 0 ? "+" : ""}${eloDeltas[p2.userId]}`);
+      const { winnerDelta, loserDelta } = await callEloUpdate(room.matchId, winnerId, loserId, isDraw);
+      eloDeltas[winnerId] = winnerDelta;
+      eloDeltas[loserId]  = loserDelta;
+      console.log(`[elo] result → ${p1.username}: ${eloDeltas[p1.userId] >= 0 ? "+" : ""}${eloDeltas[p1.userId]}  |  ${p2.username}: ${eloDeltas[p2.userId] >= 0 ? "+" : ""}${eloDeltas[p2.userId]}`);
 
-    if (winnerDelta === 0 && loserDelta === 0 && !isDraw) {
-      console.error("[elo] ⚠ BOTH DELTAS ARE ZERO for a non-draw — RPC likely failed silently!");
+      if (winnerDelta === 0 && loserDelta === 0 && !isDraw) {
+        console.error("[elo] ⚠ BOTH DELTAS ARE ZERO for a non-draw — RPC likely failed silently!");
+      }
+    } catch (err) {
+      console.error("[elo-update-error]", err);
     }
-  } catch (err) {
-    console.error("[elo-update-error]", err);
+  } else {
+    console.log(`[elo] skipped - match not evaluated for room ${room.roomId}`);
   }
 
   // Audit log match completion
@@ -599,6 +620,7 @@ async function evaluateAndReveal(room: Room, forcedWinner?: "player1" | "player2
       eloDeltas,
       problemId: room.problem.id,
       isDraw: winner === "draw",
+      isNotEvaluated,
     }
   );
 
@@ -1197,7 +1219,7 @@ io.on("connection", (socket: Socket) => {
   console.log(`[connect] ${socket.id}`);
 
   // JOIN ROOM (identity verified from Socket.IO handshake JWT)
-  socket.on("join_room", async ({ roomId, language = "javascript" }: { roomId: string; language?: string }) => {
+  socket.on("join_room", async ({ roomId, language = "python" }: { roomId: string; language?: string }) => {
     if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
     const userId = socket.data.userId as string;
     const username = socket.data.username as string;
@@ -1221,8 +1243,13 @@ io.on("connection", (socket: Socket) => {
     console.log(`[join] ${username} (ELO ${playerElo}) → room ${roomId}`);
 
     socket.emit("room_joined", {
-      roomId, matchId: room.matchId, problem: room.problem, status: room.status,
+      roomId,
+      matchId: room.matchId,
+      problem: room.problem,
+      status: room.status,
       players: Array.from(room.players.values()).map((p) => ({ userId: p.userId, username: p.username, language: p.language, codeLength: p.codeLength, elo: p.elo })),
+      matchStartedAt: room.matchStarted,
+      matchDuration: MATCH_DURATION,
     });
 
     userToRoom.set(userId, roomId);
@@ -1257,6 +1284,7 @@ io.on("connection", (socket: Socket) => {
   // CODE UPDATE (anti-cheat: only broadcast length)
   socket.on("code_update", ({ code, language }: { code: string; language: string }) => {
     if (isSocketRateLimited(socket.id)) { socket.emit("error_msg", { message: "Rate limited. Slow down." }); return; }
+    if (language !== "python" && language !== "java") return;
     const room = getRoomBySocket(socket.id);
     const userId = socketToUser.get(socket.id);
     if (!room || !userId || room.status !== "active") return;

@@ -106,8 +106,8 @@ export default function CareerPage() {
     <div className="h-full flex flex-col relative overflow-hidden" style={{ background: 'var(--bg-primary)' }}>
       {/* Background fighters image - low opacity */}
       <div
-        className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-10 pointer-events-none"
-        style={{ backgroundImage: "url('/login-bg.png')" }}
+        className="fixed inset-0 bg-cover bg-center bg-no-repeat opacity-10 pointer-events-none"
+        style={{ backgroundImage: "url('/Background.png')" }}
       />
       {/* Subtle grid and glows */}
       <div className="absolute inset-0 grid-bg opacity-20 pointer-events-none" />
